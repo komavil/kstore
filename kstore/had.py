@@ -210,6 +210,9 @@ class Signe:
             return None
 
 
+_QUESTION, _VERROU_QUESTION = [0], threading.Lock()      # dernier numéro employé par « interroger » dans ce processus
+
+
 def interroger(c: dict, nom: str, adresses, signe: str, aussi: list[str], req: dict, delai: int) -> dict | None:
     """Question signée à un autre nœud, hors du démon (moteur root : agent/ha_voie.py) ; sa réponse, ou None."""
     sig = Signe(signe.encode(), c['node'], [k.encode() for k in aussi])
@@ -217,7 +220,11 @@ def interroger(c: dict, nom: str, adresses, signe: str, aussi: list[str], req: d
         try:
             fin, recu = time.monotonic() + delai, b''          # délai de tout l'échange, pas de chaque lecture
             with socket.create_connection((ip, c['port_ha']), timeout=delai) as s:
-                s.sendall(sig.emballer(req) + b'\n')
+                with _VERROU_QUESTION:       # deux questions dans la même milliseconde : numéros distincts, sinon la 2e passe pour un rejeu
+                    sig.seq = max(sig.seq, _QUESTION[0])
+                    paquet = sig.emballer(req)
+                    _QUESTION[0] = sig.seq
+                s.sendall(paquet + b'\n')
                 while not recu.endswith(b'\n') and len(recu) < 1 << 20 and (reste := fin - time.monotonic()) > 0:
                     s.settimeout(reste)
                     bloc = s.recv(65536)

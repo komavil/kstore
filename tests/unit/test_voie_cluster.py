@@ -7,6 +7,7 @@ import copy
 import json
 import socket
 import threading
+import time
 import types
 
 import pytest
@@ -265,6 +266,14 @@ def test_question_signee_sur_le_vrai_canal(canal):
     assert had.interroger(c, PAIR, ('127.0.0.1',), 'x' * 43, [], q, 5) is None and len(canal.vues) == 2     # mauvaise clé : jamais servie
     canal.d.sig = had.Signe(b'y' * 43, PAIR, [CLE.encode()])
     assert had.interroger(c, PAIR, ('127.0.0.1',), CLE, [], q, 5) is None                                    # réponse mal signée
+
+
+def test_questions_dans_la_meme_milliseconde(canal, monkeypatch):
+    """Numéros distincts même si l'horloge n'a pas avancé entre deux questions (vu sur GitHub : la 2e passait pour un rejeu)."""
+    c, q, fige = dict(C, port_ha=canal.port), {'k': 'sert', 'nonce': 'ab' * 16}, time.time()
+    monkeypatch.setattr(had, 'time', types.SimpleNamespace(time=lambda: fige, monotonic=time.monotonic, sleep=time.sleep))
+    for n in range(1, 6):
+        assert had.interroger(c, PAIR, ('127.0.0.1',), CLE, [], q, 5)['ok'] and len(canal.vues) == n
 
 
 def test_autre_noeud_injoignable():
