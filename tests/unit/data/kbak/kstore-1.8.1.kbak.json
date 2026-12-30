@@ -1,0 +1,17 @@
+{
+ "phrase": "phrase de test kstore 1.8.1",
+ "app": "kstore",
+ "version": "1.8.1",
+ "fabrique": "kstore/appbackup.py de la v1.8.1 (git show v1.8.1:kstore/appbackup.py), racine de test _etat()",
+ "elements": {
+  "data/etc/hostname": "8d712af13cb136a2931471ae82b4a0c145e588ad80da1dde0635551528a650d8",
+  "data/etc/kstore/appbackup/config.json": "d31e41ab7a034e2124860978b6e38a3c4449578e14bae1fdf2e29ef84a604687",
+  "data/etc/kstore/directory.json": "0c130c014c872949eb85cc24983fdc5fcc5be6a14877d723184b66666cd20aab",
+  "data/etc/kstore/tls/kstore.key": "f79d30273e22c75096b989d2296b9c4cd38451359fd33c18e0d3817d288c1050",
+  "data/etc/netplan/50-kstore.yaml": "169d2d0f4409f254793e7092697c0eae4e30a3ef0ac7573fff6e9686f41f76af",
+  "data/etc/systemd/system/kstore-job-scrub.timer": "fdb1f03d5f34bb72f576363ee91d05da0c03f28a10bcb73bd9cb7ae3f4fa6d57",
+  "data/var/lib/kstore-agent/applied.json": "4bc3311332eb13aadf7c757e1c56d98a9bb98fdbc30d8ea0c1b4ad0302810cca",
+  "data/var/lib/kstore/kstore.db": "77efabe3d432f12b77d7795b375d9fdf4bee8a593835bb64efdc21cd831328b0",
+  "data/var/lib/kstore/secrets/oidc-client": "76785dda8b6c1d32401c9984117b1f83e6ed8a87c327d34e8ab1bec414ee98d1"
+ }
+}

@@ -1,0 +1,20 @@
+#!/bin/sh
+# kstore sur le système immuable : services à démarrer selon l'état de l'appli gardé sur le disque de données
+# (/etc/kstore, monté par l'initramfs avant les générateurs). /etc/systemd/system repart de l'image à chaque démarrage :
+# les activations faites par kstore (« systemctl enable ») n'y survivent pas ; elles sont recalculées ici, sans jamais
+# lire d'unité depuis le disque de données. Générateur systemd (systemd.generator(7)) : $3 = dossier « late ».
+grep -qw 'boot=socle' /proc/cmdline 2>/dev/null || exit 0
+L="${3:-/run/systemd/generator.late}"
+veut() {   # $1 = cible, $2… = unités
+  c="$1"; shift
+  mkdir -p "$L/$c.wants"
+  for u in "$@"; do
+    [ -e "/usr/lib/systemd/system/$u" ] || [ -e "/lib/systemd/system/$u" ] || continue
+    ln -sf "/lib/systemd/system/$u" "$L/$c.wants/$u"
+  done
+}
+[ -s /etc/kstore/ha.json ] && veut multi-user.target kstore-ha.service kstore-drbd-arret.service
+[ -s /etc/kstore/witness.json ] && veut multi-user.target kstore-witness.service
+grep -q '"nqn"' /etc/kstore/nvmet.json 2>/dev/null && veut multi-user.target kstore-nvmet.service
+grep -q '"mode": *"ad"' /etc/kstore/directory.json 2>/dev/null && veut multi-user.target winbind.service
+exit 0

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=kstore : contrôle des services, relance de ceux qui sont arrêtés
+# Aucun lien avec kstore-agent ni kstore-ha : leur arrêt ou leur échec n'empêche jamais ce contrôle.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/kstore-ctl controle-services
+TimeoutStartSec=5min

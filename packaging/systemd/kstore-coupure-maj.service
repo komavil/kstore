@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : réapplique l'état de la coupure dès que le service web l'écrit (déclenché par kstore-coupure.path et par
+# kstore-coupure.timer), avec les réglages root de /usr/lib/kstore/coupure.env.
+[Unit]
+Description=kstore : coupure automatique, état modifié
+After=nftables.service
+RequiresMountsFor=/var/lib/kstore /var/lib/kstore-coupure
+ConditionPathExists=/usr/sbin/kstore-ctl
+
+[Service]
+Type=oneshot
+EnvironmentFile=/usr/lib/kstore/coupure.env
+ExecStart=/usr/sbin/kstore-ctl coupure appliquer

@@ -1,0 +1,44 @@
+# Fichiers du socle que l'image de kstore remplace (un chemin par ligne). L'empreinte de chacun est inscrite au
+# manifeste : un socle qui les change demande une image de kstore reconstruite.
+# libpam-winbind et libnss-winbind (jonction à un annuaire AD) :
+/etc/nsswitch.conf
+/etc/pam.d/common-account
+/etc/pam.d/common-auth
+/etc/pam.d/common-password
+/etc/pam.d/common-session
+/etc/pam.d/common-session-noninteractive
+# Ajouts sensibles, déclarés un par un (« + »). Aucun fichier setuid (configurer-systeme.sh). Liste comparée aux paquets par
+# socle-immuable/outils/simuler-paquets.py --repris ; un ajout non déclaré arrête la construction.
+# règles udev des paquets Debian (RAID, DRBD, iSCSI, NVMe, NFS, XFS, ZFS, console) :
++/usr/lib/udev/rules.d/01-md-raid-creating.rules
++/usr/lib/udev/rules.d/60-nfs.rules
++/usr/lib/udev/rules.d/60-zvol.rules
++/usr/lib/udev/rules.d/63-md-raid-arrays.rules
++/usr/lib/udev/rules.d/64-md-raid-assembly.rules
++/usr/lib/udev/rules.d/64-xfs.rules
++/usr/lib/udev/rules.d/65-drbd.rules
++/usr/lib/udev/rules.d/65-persistent-net-nbft.rules
++/usr/lib/udev/rules.d/69-md-clustered-confirm-device.rules
++/usr/lib/udev/rules.d/69-vdev.rules
++/usr/lib/udev/rules.d/70-iscsi-network-interface.rules
++/usr/lib/udev/rules.d/70-nvmf-autoconnect.rules
++/usr/lib/udev/rules.d/70-nvmf-keys.rules
++/usr/lib/udev/rules.d/70-open-iscsi.rules
++/usr/lib/udev/rules.d/71-nvmf-netapp.rules
++/usr/lib/udev/rules.d/90-console-setup.rules
++/usr/lib/udev/rules.d/90-zfs.rules
++/usr/lib/udev/rules.d/99-nfs.rules
+# PAM : client SMB :
++/etc/pam.d/samba
+# générateurs d'unités : réseau (netplan), NFS, ZFS, et celui de kstore :
++/usr/lib/systemd/system-generators/netplan
++/usr/lib/systemd/system-generators/nfs-server-generator
++/usr/lib/systemd/system-generators/rpc-pipefs-generator
++/usr/lib/systemd/system-generators/zfs-mount-generator
++/usr/lib/systemd/system-generators/kstore-socle-generator
+# sudo : réplication limitée à kstore ; zfs : fichier du paquet, sans règle active :
++/etc/sudoers.d/zfs
++/etc/sudoers.d/kstore-repl
+# rsyslog (service du socle) et sa prise : démarrés seulement quand un serveur distant est réglé (configurer-systeme.sh) :
++/etc/systemd/system/rsyslog.service.d/kstore.conf
++/etc/systemd/system/syslog.socket.d/kstore.conf

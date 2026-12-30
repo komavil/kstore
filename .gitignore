@@ -1,0 +1,9 @@
+build/
+secrets.env
+*.pyc
+__pycache__/
+.pytest_cache/
+keycloak-client-secret
+dist/
+.local/
+tools/kstore-config/target/

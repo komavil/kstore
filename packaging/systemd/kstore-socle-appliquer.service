@@ -1,0 +1,17 @@
+[Unit]
+Description=kstore (système immuable) : configuration signée réappliquée au démarrage (système, réseau, stockage)
+ConditionKernelCommandLine=boot=socle
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target systemd-tmpfiles-setup.service socle-config-choix.service
+Before=sysinit.target network-pre.target systemd-networkd.service systemd-timesyncd.service rsyslog.service kstore-agent.service kstore-firewall.service kstore-api.service shutdown.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/kstore-ctl socle-appliquer
+TimeoutStartSec=300
+
+[Install]
+WantedBy=sysinit.target

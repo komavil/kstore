@@ -1,0 +1,37 @@
+[Unit]
+Description=kstore — haute disponibilité (surveillance des autres nœuds, bascules, copie de l'état)
+After=kstore-agent.service network-online.target
+# Wants et non Requires : un premier démarrage raté du moteur annulait celui-ci pour de bon (« Dependency failed »), donc plus aucune
+# bascule automatique. PartOf : arrêté et redémarré avec le moteur. Il ne décide rien tant que le moteur ne lui répond pas.
+Wants=network-online.target kstore-agent.service
+PartOf=kstore-agent.service
+StartLimitIntervalSec=0
+ConditionPathExists=/etc/kstore/ha.json
+
+[Service]
+Type=simple
+User=kstore
+Group=kstore
+ExecStart=/usr/bin/python3 -I -m kstore.had
+Restart=always
+RestartSec=2
+RuntimeDirectory=kstore-ha
+RuntimeDirectoryMode=0750
+StateDirectory=kstore-ha
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

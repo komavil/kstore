@@ -1,0 +1,20 @@
+{
+ "appli": "kstore",
+ "label": "KSTORE",
+ "logo": [
+  "../../docs/logo/kstore-icone.svg",
+  "../../docs/logo/kstore-clair.svg",
+  "../../docs/logo/kstore-sombre.svg"
+ ],
+ "plus": [
+  {
+   "cle": "mgmt_nic",
+   "motif": "^(?:[1-9][0-9]?|[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})$",
+   "fr": "Carte de management",
+   "en": "Management network adapter",
+   "aide_fr": "Carte qui reçoit l'adresse ci-dessus : son numéro (1 = première carte) ou son adresse MAC. Vide : la première carte d'une VM, ou celle qui a la route par défaut.",
+   "aide_en": "Adapter that receives the address above: its number (1 = first adapter) or its MAC address. Empty: the first adapter of a VM, or the one that holds the default route.",
+   "exemple": "1"
+  }
+ ]
+}

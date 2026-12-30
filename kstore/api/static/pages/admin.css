@@ -1,0 +1,65 @@
+/* kstore 1.1 — styles propres aux pages « admin » (les composants communs sont dans styles.css). */
+/* ---------------------------------------------------------------- réseau : brouillon, essai en cours, pare-feu */
+.kst .net-draft { position: sticky; top: calc(var(--bars-h) + 8px); z-index: 20; display: flex; align-items: flex-start; gap: 14px; flex-wrap: wrap;
+  padding: 12px 14px; margin-bottom: 16px; border-radius: var(--r-lg); background: #2a2618; border: 1px solid #7a6232; box-shadow: var(--shadow); }
+.kst .net-draft > .ico { color: var(--warn); margin-top: 2px; }
+.kst .net-draft .pb-txt { flex: 1; min-width: 260px; }
+.kst .net-draft .pb-title { color: #fbe6bd; font-weight: 600; font-size: 14px; }
+.kst .net-draft .pb-list { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.kst .net-draft .pb-item { font-size: 12.5px; color: #f3dcae; background: rgba(0, 0, 0, .22); border-radius: 6px; padding: 1px 8px; }
+.kst .net-draft details.adv { max-width: 520px; }
+.kst .net-trial { border: 1px solid var(--warn-border); background: linear-gradient(100deg, rgba(232, 176, 79, .16), rgba(232, 176, 79, .04) 60%), var(--surface);
+  border-radius: var(--r-lg); padding: 16px 18px; margin-bottom: 16px; display: flex; flex-direction: column; gap: 12px; }
+.kst .net-trial-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.kst .net-trial-head h2 { font-size: 18px; }
+.kst .net-trial-ico { width: 48px; height: 48px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--warn-bg);
+  border: 1px solid var(--warn-border); color: var(--warn); flex: none; }
+.kst .net-trial-ico .ico { width: 26px; height: 26px; }
+.kst .net-left { display: flex; flex-direction: column; align-items: flex-end; }
+.kst .net-count { font-size: 34px; color: var(--text); font-weight: 300; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.kst .fw-list { display: flex; flex-direction: column; gap: 8px; }
+.kst .fw-row { display: grid; grid-template-columns: 28px minmax(200px, 1fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 12px;
+  border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border-soft); }
+.kst .fw-row .check { margin: 0; }
+.kst .fw-row.off .fw-svc b { color: var(--text-2); }
+.kst .fw-svc { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.kst .fw-svc b { color: var(--text); font-size: 13.5px; }
+.kst .fw-svc .otile { width: 32px; height: 32px; }
+@media (max-width: 900px) {
+  .kst .fw-row { grid-template-columns: 28px 1fr; }
+  .kst .fw-row .field { grid-column: 1 / -1; }
+}
+/* ---------------------------------------------------------------- administration */
+.kst .upd-hero { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+.kst .upd-hero .otile-lg { flex: none; }
+.kst .upd-ver { display: flex; align-items: center; gap: 10px; font-size: 26px; color: var(--text); font-weight: 300; }
+.kst .upd-ver .ico { color: var(--acc); }
+.kst .upd-ver b { font-weight: 600; }
+.kst .pkg-check { width: 16px; height: 16px; accent-color: #49afd9; }
+/* sélecteur de langue discret, en haut à droite de la carte de connexion / de l'assistant de premier démarrage */
+/* page HA : étapes de la maintenance (entrée / sortie, arrêt du cluster), sous les schémas (2026-12-24) */
+.ha-schema .ha-etapes { margin-top: 16px; padding: 12px 16px; background: #1b2730; border: 1px solid #33434f;
+  border-left: 3px solid var(--warn); border-radius: 2px; color: var(--corps); font-size: 14px; }
+.ha-schema .ha-etapes.ok { border-left-color: var(--ok); }
+.ha-schema .ha-etapes.ko { border-left-color: var(--ko); }
+.ha-schema .ha-etapes b { display: block; color: var(--titre); font-weight: 600; margin-bottom: 6px; }
+.ha-schema .ha-etapes ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.ha-schema .ha-etapes li { display: grid; grid-template-columns: 14px minmax(220px, max-content) minmax(120px, max-content) 1fr;
+  gap: 10px; align-items: baseline; }
+.ha-schema .ha-etapes li > span[class^="pt-"] { width: 8px; height: 8px; border-radius: 50%; align-self: center; }
+.ha-schema .ha-etapes .pt-ok { background: var(--ok); }
+.ha-schema .ha-etapes .pt-warn { background: var(--warn); }
+.ha-schema .ha-etapes .pt-ko { background: var(--ko); }
+.ha-schema .ha-etapes .pt-off { background: var(--off); }
+.ha-schema .ha-etapes .et-lib { color: var(--titre); }
+.ha-schema .ha-etapes .et-warn .et-etat { color: var(--warn); }
+.ha-schema .ha-etapes .et-ok .et-etat { color: var(--ok); }
+.ha-schema .ha-etapes .et-ko .et-etat, .ha-schema .ha-etapes .et-ko .et-detail { color: var(--ko); }
+.ha-schema .ha-etapes .et-detail { color: var(--sous); font-size: 13px; overflow-wrap: anywhere; }
+/* thème clair (1.7.2, :root[data-theme="clair"] posé par static/theme.js) */
+:root[data-theme="clair"] .kst .net-draft { background: #fff4e2; border-color: #d39a45; }
+:root[data-theme="clair"] .kst .net-draft .pb-title { color: #5e3500; }
+:root[data-theme="clair"] .kst .net-draft .pb-item { color: #5e3500; background: rgba(156, 88, 0, .10); }
+:root[data-theme="clair"] .kst .pkg-check { accent-color: #0072a3; }
+:root[data-theme="clair"] .ha-schema .ha-etapes { background: #f6f8f9; border-color: #dbe2e6; }
+/* Accès & sécurité, carte « Méthodes d'accès » (1.7.5) : une ligne par méthode, interrupteur à droite */

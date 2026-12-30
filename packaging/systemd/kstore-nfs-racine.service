@@ -1,0 +1,18 @@
+# Appliance immuable à deux images : pseudo-racine NFS 4 exportable (kstore/nfsracine.py), avant exportfs et rpc.mountd
+[Unit]
+Description=kstore : pseudo-racine NFS 4
+ConditionKernelCommandLine=boot=socle
+DefaultDependencies=no
+RequiresMountsFor=/srv/kstore
+After=local-fs.target
+Before=nfs-mountd.service nfs-server.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I -m kstore.nfsracine
+
+[Install]
+RequiredBy=nfs-server.service

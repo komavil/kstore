@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : coupure automatique de l'interface d'administration (ksocle/coupure.py), état effectif appliqué par root.
+# Gabarit : kstore = nom de l'appli, /usr/sbin/kstore-ctl = commande <appli>-ctl, /usr/lib/kstore/coupure.env = fichier root des réglages de la coupure
+# (<APPLI>_DONNEES, _COUPURE_RACINE, _COUPURE_PORTS, _COUPURE_ADRESSES, _COUPURE_UNITES : jamais l'environnement du
+# service web), kstore-api.service = service de l'interface, /var/lib/kstore /var/lib/kstore-coupure = racine et données (disque de données monté avant).
+# Installé par l'appli dans son image (/usr/lib/systemd/system/kstore-coupure.service), activé. Au démarrage après le
+# pare-feu et AVANT l'interface ; de nouveau à chaque relance (PartOf) ou rechargement (ReloadPropagatedFrom) de
+# nftables.service : un « flush ruleset » ne rouvre jamais une interface coupée.
+[Unit]
+Description=kstore : coupure automatique de l'interface d'administration (règle réseau selon l'état)
+After=nftables.service local-fs.target
+Before=kstore-api.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+RequiresMountsFor=/var/lib/kstore /var/lib/kstore-coupure
+ConditionPathExists=/usr/sbin/kstore-ctl
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/usr/lib/kstore/coupure.env
+ExecStart=/usr/sbin/kstore-ctl coupure appliquer
+ExecReload=/usr/sbin/kstore-ctl coupure appliquer
+
+[Install]
+WantedBy=multi-user.target nftables.service

@@ -1,0 +1,25 @@
+[Unit]
+Description=kstore — moteur root (socket Unix, sans réseau en écoute)
+After=local-fs.target lvm2-monitor.service systemd-udev-settle.service
+# système immuable : arrêté avant la dernière lecture des réglages, qui n'ont alors plus rien à changer
+After=socle-config-arret.service
+Wants=lvm2-monitor.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I -m kstore.agent.server
+Restart=on-failure
+RestartSec=2
+# Prêt seulement une fois l'état remis (partages, volumes, haute disponibilité) : long avec un serveur lent, beaucoup de disques
+# ou un membre d'agrégat absent. Moins que l'attente du contrôle de santé (15 min).
+TimeoutStartSec=10min
+# Pas de durcissement par espace de noms de montage (PrivateTmp, ProtectSystem, ReadWritePaths…) : le moteur monte
+# les snapshots et les volumes, ces montages doivent être visibles du système (smbd, nfsd, LIO).
+NoNewPrivileges=yes
+UMask=0022
+SystemCallArchitectures=native
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,80 @@
+<!-- Propriétés OVF de kstore (socle des appliances, 1.7.4) : ProductSection et traductions, reprises dans l'OVA du système immuable (tools/immuable-ova.py). -->
+    <ProductSection>
+      <Info>Information about the installed software</Info>
+      <Product>kstore</Product>
+      <Vendor>kstore</Vendor>
+      <Category ovf:msgid="cat.0">Système</Category>
+      <Property ovf:key="kstore.hostname" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(15)">
+        <Label ovf:msgid="kstore.hostname.label">Nom d'hôte</Label>
+        <Description ovf:msgid="kstore.hostname.description">Minuscules, 15 caractères au plus (nom NetBIOS, jonction Active Directory) ; il figure aussi dans le certificat du serveur. Vide : nom par défaut.</Description>
+      </Property>
+      <Property ovf:key="kstore.ntp" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(255)">
+        <Label ovf:msgid="kstore.ntp.label">Serveurs NTP</Label>
+        <Description ovf:msgid="kstore.ntp.description">Noms ou adresses séparés par des virgules.</Description>
+      </Property>
+      <Category ovf:msgid="cat.2">Réseau</Category>
+      <Property ovf:key="kstore.mgmt_nic" ovf:type="string" ovf:userConfigurable="true" ovf:value="1" ovf:qualifiers="MaxLen(17)">
+        <Label ovf:msgid="kstore.mgmt_nic.label">Carte de management</Label>
+        <Description ovf:msgid="kstore.mgmt_nic.description">Carte qui reçoit l'adresse de management : son numéro dans la VM (1 = Adaptateur réseau 1) ou son adresse MAC. Les autres cartes restent sans adresse (pas de DHCP) jusqu'à leur configuration.</Description>
+      </Property>
+      <Property ovf:key="kstore.ip" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(43)">
+        <Label ovf:msgid="kstore.ip.label">Adresse IPv4 / préfixe</Label>
+        <Description ovf:msgid="kstore.ip.description">Exemple : 192.0.2.20/24. Vide : DHCP.</Description>
+      </Property>
+      <Property ovf:key="kstore.gateway" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(39)">
+        <Label ovf:msgid="kstore.gateway.label">Passerelle</Label>
+        <Description ovf:msgid="kstore.gateway.description">Passerelle par défaut (adresse statique).</Description>
+      </Property>
+      <Property ovf:key="kstore.dns" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(255)">
+        <Label ovf:msgid="kstore.dns.label">Serveurs DNS</Label>
+        <Description ovf:msgid="kstore.dns.description">Adresses séparées par des virgules.</Description>
+      </Property>
+      <Property ovf:key="kstore.domain" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(253)">
+        <Label ovf:msgid="kstore.domain.label">Domaine de recherche</Label>
+        <Description ovf:msgid="kstore.domain.description">Domaine DNS de recherche.</Description>
+      </Property>
+      <Category ovf:msgid="cat.7">Compte administrateur</Category>
+      <Property ovf:key="kstore.admin_user" ovf:type="string" ovf:userConfigurable="true" ovf:value="kstore-admin" ovf:qualifiers="MinLen(3),MaxLen(32)">
+        <Label ovf:msgid="kstore.admin_user.label">Identifiant administrateur</Label>
+        <Description ovf:msgid="kstore.admin_user.description">Compte de l'interface d'administration https://&lt;adresse&gt;/ : minuscules, 3 à 32 caractères, lettre en tête, puis lettres, chiffres, « _ » ou « - ».</Description>
+      </Property>
+      <Property ovf:key="kstore.admin_password" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(200)" ovf:password="true">
+        <Label ovf:msgid="kstore.admin_password.label">Mot de passe administrateur</Label>
+        <Description ovf:msgid="kstore.admin_password.description">12 caractères minimum. Vide : un code d'enrôlement est affiché sur la console de la VM.</Description>
+      </Property>
+      <Property ovf:key="kstore.admin_totp" ovf:type="boolean" ovf:userConfigurable="true" ovf:value="false">
+        <Label ovf:msgid="kstore.admin_totp.label">Activer la double authentification (TOTP)</Label>
+        <Description ovf:msgid="kstore.admin_totp.description">Cochée : la première connexion demande d'enregistrer une application d'authentification (QR code), puis chaque connexion demande le code à 6 chiffres.</Description>
+      </Property>
+      <Property ovf:key="kstore.root_password" ovf:type="string" ovf:qualifiers="MaxLen(200)" ovf:password="true" ovf:userConfigurable="true" ovf:value="">
+        <Label ovf:msgid="kstore.root_password.label">Mot de passe root de la machine</Label>
+        <Description ovf:msgid="kstore.root_password.description">Facultatif, 12 caractères minimum : menu de la console, puis shell et SSH quand un administrateur ouvre l'accès système. Vide : à définir dans l'interface (Système immuable).</Description>
+      </Property>
+    </ProductSection>
+  <Strings xml:lang="en-US">
+    <Msg ovf:msgid="cat.0">System</Msg>
+    <Msg ovf:msgid="kstore.hostname.label">Host name</Msg>
+    <Msg ovf:msgid="kstore.hostname.description">Lowercase, 15 characters at most (NetBIOS name, Active Directory join); it is also included in the server certificate. Empty: default name.</Msg>
+    <Msg ovf:msgid="kstore.ntp.label">NTP servers</Msg>
+    <Msg ovf:msgid="kstore.ntp.description">Comma-separated names or addresses.</Msg>
+    <Msg ovf:msgid="cat.2">Network</Msg>
+    <Msg ovf:msgid="kstore.mgmt_nic.label">Management network adapter</Msg>
+    <Msg ovf:msgid="kstore.mgmt_nic.description">Adapter that receives the management address: its number in the VM (1 = Network adapter 1) or its MAC address. The other adapters stay unaddressed (no DHCP) until they are configured.</Msg>
+    <Msg ovf:msgid="kstore.ip.label">IPv4 address / prefix</Msg>
+    <Msg ovf:msgid="kstore.ip.description">Example: 192.0.2.20/24. Empty: DHCP.</Msg>
+    <Msg ovf:msgid="kstore.gateway.label">Gateway</Msg>
+    <Msg ovf:msgid="kstore.gateway.description">Default gateway (static address).</Msg>
+    <Msg ovf:msgid="kstore.dns.label">DNS servers</Msg>
+    <Msg ovf:msgid="kstore.dns.description">Comma-separated addresses.</Msg>
+    <Msg ovf:msgid="kstore.domain.label">Search domain</Msg>
+    <Msg ovf:msgid="kstore.domain.description">DNS search domain.</Msg>
+    <Msg ovf:msgid="cat.7">Administrator account</Msg>
+    <Msg ovf:msgid="kstore.admin_user.label">Administrator username</Msg>
+    <Msg ovf:msgid="kstore.admin_user.description">Account of the administration interface https://&lt;address&gt;/: lowercase, 3 to 32 characters, starting with a letter, then letters, digits, "_" or "-".</Msg>
+    <Msg ovf:msgid="kstore.admin_password.label">Administrator password</Msg>
+    <Msg ovf:msgid="kstore.admin_password.description">At least 12 characters. Empty: an enrolment code is shown on the VM console.</Msg>
+    <Msg ovf:msgid="kstore.admin_totp.label">Enable two-factor authentication (TOTP)</Msg>
+    <Msg ovf:msgid="kstore.admin_totp.description">Checked: the first sign-in asks to register an authenticator app (QR code), then every sign-in asks for the 6-digit code.</Msg>
+    <Msg ovf:msgid="kstore.root_password.label">Root password of the machine</Msg>
+    <Msg ovf:msgid="kstore.root_password.description">Optional, at least 12 characters: console menu, then shell and SSH when an administrator opens system access. Empty: to be set in the interface (Immutable system).</Msg>
+  </Strings>

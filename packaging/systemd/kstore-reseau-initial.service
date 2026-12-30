@@ -1,0 +1,19 @@
+[Unit]
+Description=kstore : réseau du premier démarrage limité à la carte de management (DHCP sur elle seule)
+Documentation=file:/usr/share/doc/kstore/README.md
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target systemd-udev-trigger.service kstore-socle-appliquer.service
+Before=network-pre.target systemd-networkd.service shutdown.target
+Wants=network-pre.target
+ConditionPathExists=!/etc/netplan/90-kstore.yaml
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/bin/udevadm settle --timeout=15
+ExecStart=/usr/sbin/kstore-ctl reseau-initial
+TimeoutStartSec=300
+
+[Install]
+WantedBy=sysinit.target

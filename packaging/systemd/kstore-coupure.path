@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# ksocle : surveille l'état écrit par le service web (/var/lib/kstore/securite/coupure.json = <données>/securite/coupure.json) ; root applique la
+# règle réseau en quelques secondes après la détection, et l'enregistre hors de portée du service web.
+[Unit]
+Description=kstore : coupure automatique, surveillance de l'état
+
+[Path]
+PathChanged=/var/lib/kstore/securite/coupure.json
+Unit=kstore-coupure-maj.service
+
+[Install]
+WantedBy=multi-user.target

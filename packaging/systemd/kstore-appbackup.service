@@ -1,0 +1,10 @@
+[Unit]
+Description=kstore : sauvegarde planifiée de l'application (.kbak, Administration › Sauvegarde de l'application)
+After=kstore-agent.service network-online.target
+Wants=network-online.target
+# pas de Requires= : la minuterie tombée pendant une mise en service relancerait l'ancien moteur ; sans lui, elle est reportée
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/kstore-ctl appbackup-run
+TimeoutStartSec=2h

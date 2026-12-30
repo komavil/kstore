@@ -1,0 +1,13 @@
+/* kstore 1.1 — styles propres aux pages « stockage » (les composants communs sont dans styles.css). */
+/* Colonnes alignées d'une ligne à l'autre (chaque ligne est sa propre grille : la colonne d'état a une largeur fixe). */
+body[data-section="disks"] .kst .orow, body[data-section="volumes"] .kst .orow, body[data-section="snapshots"] .kst .orow {
+  grid-template-columns: 40px minmax(150px, 1.5fr) repeat(var(--cols, 3), minmax(80px, 1fr)) 172px 18px; }
+body[data-section="disks"] .kst .o-end .pill, body[data-section="volumes"] .kst .o-end .pill, body[data-section="snapshots"] .kst .o-end .pill {
+  max-width: 172px; overflow: hidden; text-overflow: ellipsis; }
+body[data-section="disks"] .kst .o-col .bar, body[data-section="volumes"] .kst .o-col .bar { width: 56px; }
+/* panneau de détail ouvert : une colonne de moins dans la liste */
+body[data-section="disks"] .kst .split.has-detail .orow, body[data-section="volumes"] .kst .split.has-detail .orow, body[data-section="snapshots"] .kst .split.has-detail .orow { --cols: 2 !important; }
+body[data-section="disks"] .kst .split.has-detail .orow > .o-col:nth-child(5), body[data-section="volumes"] .kst .split.has-detail .orow > .o-col:nth-child(5), body[data-section="snapshots"] .kst .split.has-detail .orow > .o-col:nth-child(5) { display: none; }
+@media (max-width: 900px) {
+  body[data-section="disks"] .kst .orow, body[data-section="volumes"] .kst .orow, body[data-section="snapshots"] .kst .orow { grid-template-columns: 40px minmax(0, 1fr) auto 18px; }
+}

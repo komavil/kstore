@@ -1,0 +1,15 @@
+# Appliance immuable : /srv/kstore (points de montage des volumes) sur un tmpfs, avant tout volume. Ces dossiers étaient déjà
+# en RAM (overlay de la racine) ; un tmpfs s'exporte en NFS, pas l'overlay à deux images (kstore/nfsracine.py).
+# 16 Mio : rien ne s'écrit ici ; un volume non monté rend « disque plein » au lieu de remplir la RAM.
+[Unit]
+Description=kstore : points de montage des volumes
+ConditionKernelCommandLine=boot=socle
+
+[Mount]
+What=tmpfs
+Where=/srv/kstore
+Type=tmpfs
+Options=mode=0755,size=16m,nosuid,nodev,noexec
+
+[Install]
+WantedBy=local-fs.target
