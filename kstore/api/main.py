@@ -137,6 +137,10 @@ async def auteur(request: Request, call_next):
 # gestes qui ne sont pas un travail : session, mise en service elle-même, arrêt et redémarrage (contrôlés par le moteur)
 SANS_ANNONCE = re.compile(r'/api/(v1/(auth|immuable)|login|logout|acces/deconnexion|socle/(nettoyage|basculer)|reboot)(/.*)?')
 
+# travaux qui changent les données : refusés aussi tant que la version démarrée n'est pas confirmée. Ni réplication, ni haute disponibilité
+DONNEES = re.compile(r'/api/(apply|config/import|config/file/apply|disks/wipe|snapshots(/.+)?|storage/(expand|replace|jobs/.+)|agregat/redimensionner|'
+                     r'updates/(apply|kstore.*)|v1/appbackup/(run|restore|anciennes.*)|v1/vsphere/datastores(/.+)?)')
+
 
 class Annonces:
     """Requête qui modifie la machine : annoncée avant le premier octet lu, retirée une fois la réponse rendue ; refusée (503) pendant la
@@ -150,6 +154,8 @@ class Annonces:
         if qui is None or scope['method'] in ('GET', 'HEAD', 'OPTIONS') or not socle.actif() or SANS_ANNONCE.fullmatch(scope['path']) or \
                 not (qui.au_moins('operator') or isinstance(qui, administration.IdentiteVsphere)):     # la route refusera elle-même
             return await self.suite(scope, receive, send)
+        if DONNEES.fullmatch(scope['path']) and travaux.en_essai():
+            return await JSONResponse({'detail': voie.ESSAI}, status_code=503, headers={'Retry-After': '60'})(scope, receive, send)
         annonce = travaux.en_cours('envoi' if 'multipart/' in dict(scope['headers']).get(b'content-type', b'').decode('latin-1') else 'requete')
         try:
             annonce.__enter__()

@@ -23,6 +23,9 @@ Cluster : seulement sur un nœud passif en maintenance menée au bout, voir agen
 
 Quoi qu'il arrive, l'administrateur garde le redémarrage complet confirmé, qui n'appelle pas ce crochet.
 
+Version à l'essai (pas encore confirmée) : un second fichier, essai.json, suspend les tâches planifiées et les travaux de l'interface qui
+changent les données, jusqu'à la confirmation. Le moteur reste ouvert à l'administrateur ; la réplication et la haute disponibilité ne le lisent jamais.
+
 La pause est un fichier de /run, que seul root écrit, et expire seule au bout d'une heure. Un « apres » jamais appelé n'arrête donc
 pas kstore : reprendre(), appelé par le moteur à son démarrage puis chaque minute, lève la pause dès que la mise en service n'est
 plus en cours."""
@@ -53,6 +56,7 @@ VOIES = ('services', 'soft-reboot', 'kexec', 'complet')
 PERMISES = ('services', 'kexec', 'complet')
 
 REFUS = 'mise en service d\'une mise à jour en cours : réessayer dans quelques minutes'
+ESSAI = 'version à l\'essai, travaux suspendus jusqu\'à sa confirmation : réessayer dans quelques minutes'
 BASCULE = 'mise en service d\'une mise à jour'
 MAJ = 'écriture d\'une image de mise à jour'
 MAJ_CLUSTER = 'mise à jour du cluster en cours'
@@ -73,6 +77,7 @@ NOMS = {'snapshot.create': 'snapshot en cours', 'snapshot.run': 'snapshot en cou
         'appbackup.restore': RESTAURATION, 'updates.upgrade': 'mise à jour des paquets en cours',
         'updates.refresh': 'recherche de mises à jour en cours', 'apply': 'changement du stockage en cours'}
 ANGLAIS = {REFUS: 'an update is being put into service: try again in a few minutes', BASCULE: 'update being put into service',
+           ESSAI: 'version on trial, jobs suspended until it is confirmed: try again in a few minutes',
            MAJ: 'an update image is being written', MAJ_CLUSTER: 'cluster update in progress', RESTAURATION: 'restore in progress',
            RESEAU: 'network settings on trial', S3: 'S3 requests in progress', EMISE: 'replication to another machine in progress',
            RECUE: 'incoming replication in progress', ASSISTANT: 'disk replacement or addition in progress',
@@ -96,6 +101,7 @@ REDEMARRAGES = frozenset({'socle.nettoyage', 'socle.reinitialiser', 'socle.bascu
 # suite d'un travail déjà commencé : permise tant que la pause n'est pas fermée
 SUITES = frozenset({'repl.snap', 'repl.snap_del'})
 
+ESSAI_MAX = 3900                      # secondes ; le socle abandonne avant ce délai une version non confirmée
 PAUSE_MAX = 3600                      # secondes ; plus long que la bascule et son retour arrière réunis
 ATTENTE = 120                         # fin des travaux attendue par « avant » (le socle laisse 600 s au crochet)
 PAS = 1.0
@@ -208,6 +214,49 @@ def lever() -> None:
     relancer()
 
 
+# ================================================================================================ version à l'essai
+def a_l_essai() -> bool:
+    """La version démarrée (système ou appli) n'est pas encore confirmée. État illisible : tenue pour à l'essai, ESSAI_MAX au plus."""
+    from . import socle_kstore
+    if not socle_kstore.actif():
+        return False
+    try:
+        s = socle_kstore.socle()
+        return bool((s.en_essai() and not s.essais_epuises()) or (s.deux_images() and s._couches().essai_en_cours()))
+    except Exception as e:  # noqa: BLE001
+        journal(f'essai de la version illisible : {type(e).__name__} : {e}', 'warning')
+        return True
+
+
+def en_essai() -> bool:
+    """Travaux suspendus par suspendre_essai(), pas encore repris."""
+    try:
+        return _horloge() < float(_lire(_dans_run('essai.json'))['fin'])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def suspendre_essai() -> None:
+    """Avant les minuteries (socle-appliquer), puis au démarrage du moteur, avant l'interface. Déjà posé : sa fin ne recule pas."""
+    if not a_l_essai():
+        lever_essai()
+    elif not os.path.lexists(_dans_run('essai.json')):
+        _ecrire(_dans_run('essai.json'), {'fin': _horloge() + ESSAI_MAX}, 0o644)
+        journal('version à l\'essai : travaux suspendus jusqu\'à sa confirmation')
+
+
+def lever_essai() -> None:
+    """Version confirmée : travaux repris, minuteries reportées relancées (relancer)."""
+    if os.path.lexists(_dans_run('essai.json')) and not a_l_essai():
+        os.unlink(_dans_run('essai.json'))
+        journal('version confirmée : travaux repris')
+
+
+def _reportee(unite: str) -> bool:
+    """Cette minuterie attend : toutes pendant la pause, toutes sauf la réplication pendant un essai."""
+    return bool(en_pause()) or (en_essai() and not unite.startswith('kstore-replication-'))
+
+
 def _etat_service(u: str) -> str:
     """État systemd ; « inconnu » si systemd ne répond pas (jamais confondu avec « arrêté »)."""
     try:
@@ -245,13 +294,13 @@ def reprendre() -> bool:
 
 # ================================================================================================ minuteries
 def reporter(unite: str) -> bool:
-    """Minuterie tombée pendant la pause : notée et relancée ensuite, même après un redémarrage. Faux : pas de pause, faire le
-    travail. Disque plein : gardée dans /run (perdue seulement par un redémarrage). Les deux pleins : exception, l'unité est en
+    """Minuterie tombée pendant la pause ou l'essai d'une version : notée et relancée ensuite, même après un redémarrage. Faux : rien ne la retient, faire
+    le travail. Disque plein : gardée dans /run (perdue seulement par un redémarrage). Les deux pleins : exception, l'unité est en
     échec et le dit, rien n'est perdu en silence."""
-    if not UNITE_RE.fullmatch(unite) or not en_pause():
+    if not UNITE_RE.fullmatch(unite) or not _reportee(unite):
         return False
     with _verrou():
-        if not en_pause():
+        if not _reportee(unite):
             return False
         for p in (MINUTERIES, _dans_run('minuteries.json')):
             l = _lire(p)
@@ -263,7 +312,7 @@ def reporter(unite: str) -> bool:
                 print(f'{unite} : report non écrit dans {p} : {e}', flush=True)
         else:
             raise PlanError(f'{unite} : {REFUS} ; report impossible (disque plein)')
-    print(f'{unite} : {REFUS} ; relancée ensuite', flush=True)
+    print(f'{unite} : {REFUS if en_pause() else ESSAI} ; relancée ensuite', flush=True)
     return True
 
 
@@ -279,6 +328,8 @@ def relancer() -> None:
         for p in (MINUTERIES, _dans_run('minuteries.json')):
             d = _lire(p)
             l = sorted({x for x in d if isinstance(x, str) and UNITE_RE.fullmatch(x)}) if isinstance(d, list) else []
+            gardees = [x for x in l if _reportee(x)]         # version à l'essai : la réplication seule repart
+            l = [x for x in l if x not in gardees]
             while l:
                 if (p, l[0]) in _lancees:
                     l.pop(0)
@@ -293,8 +344,10 @@ def relancer() -> None:
                 fait = (p, l.pop(0))
                 _lancees.add(fait)
                 with contextlib.suppress(OSError):
-                    _ecrire(p, l, 0o600)
+                    _ecrire(p, sorted(l + gardees), 0o600)
                     _lancees.discard(fait)                   # sortie de la liste : reportée de nouveau, elle repart
+            if gardees:
+                continue
             with contextlib.suppress(OSError):
                 os.unlink(p)
             if not os.path.lexists(p):                       # disque en lecture seule : la liste reste, elles ne repartent pas

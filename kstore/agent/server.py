@@ -898,7 +898,7 @@ def _veille():
     """Reste d'une mise en service interrompue rétabli, minuteries reportées relancées, accords de redémarrage rendus : dès le
     démarrage, puis chaque minute."""
     while True:
-        for quoi, gestes in (('mise en service', (voie.reprendre, _planifier_relance) if socle_kstore.actif() else ()),
+        for quoi, gestes in (('mise en service', (voie.lever_essai, voie.reprendre, _planifier_relance) if socle_kstore.actif() else ()),
                              ('accord de redémarrage', (redemarrage.veiller,))):
             try:
                 for f in gestes:
@@ -934,6 +934,10 @@ def main():
     reglages.lancer()
     voie.MOTEUR = True
     voie.REPORTEES = _ops_reportees
+    try:
+        voie.suspendre_essai()
+    except OSError as e:
+        print(f'travaux non suspendus pendant l\'essai : {e}', flush=True)
     threading.Thread(target=_veille, daemon=True, name='kstore-voie').start()
     _notify_ready()
     print('kstore-agent prêt sur', SOCK, flush=True)

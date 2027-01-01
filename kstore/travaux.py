@@ -5,7 +5,8 @@ nommé <nom>-<numéro> et daté de son début (horloge de la machine, insensible
 (kstore/voie.py, qui borne cette attente). Ces fichiers n'autorisent et n'interdisent rien d'autre ; dossier vidé au démarrage.
 
 Dans l'autre sens, le moteur pose une pause (/run/kstore/pause.json) juste avant la bascule : aucun nouveau travail ne démarre,
-l'interface répond 503. La pause expire seule. Hors appliance, elle n'existe jamais."""
+l'interface répond 503. La pause expire seule. Version démarrée pas encore confirmée (essai.json, à côté) : seuls les travaux qui
+changent les données (kstore/api/main.py, DONNEES) sont refusés. Hors appliance, elle n'existe jamais."""
 from __future__ import annotations
 
 import contextlib
@@ -17,7 +18,7 @@ import time
 
 # durée au-delà de laquelle un travail est tenu pour bloqué et ne retient plus rien, en secondes
 DUREES = {'envoi': 24 * 3600, 'tache': 24 * 3600, 'requete': 900}
-PAUSE = '/run/kstore/pause.json'
+PAUSE, ESSAI = '/run/kstore/pause.json', '/run/kstore/essai.json'
 RAM = '/run/kstore-api'
 _dossiers: tuple[str, ...] = ()
 _numeros = itertools.count(1)
@@ -52,8 +53,16 @@ def _annoncer(nom: str) -> str | None:
 
 
 def en_pause() -> bool:
+    return _posee(PAUSE)
+
+
+def en_essai() -> bool:
+    return _posee(ESSAI)
+
+
+def _posee(chemin: str) -> bool:
     try:
-        with open(PAUSE, encoding='utf-8') as f:
+        with open(chemin, encoding='utf-8') as f:
             return time.clock_gettime(time.CLOCK_BOOTTIME) < float(json.loads(f.read(4096))['fin'])
     except (OSError, ValueError, KeyError, TypeError):
         return False

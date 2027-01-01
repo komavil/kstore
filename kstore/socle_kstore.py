@@ -62,6 +62,9 @@ def appliquer_demarrage() -> dict:
     """kstore-ctl socle-appliquer (unité kstore-socle-appliquer, avant systemd-networkd et le moteur)."""
     r = _appliquer_demarrage()
     if actif():
+        from . import voie
+        with contextlib.suppress(OSError):                   # le moteur la pose aussi
+            voie.suspendre_essai()
         from .agent import persistants
         persistants.ecarter()
     return r

@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Appliance immuable de kstore à deux images : construit l'image de l'APPLI sur un socle déjà publié, puis assemble les
 # livrables. Lancé à la main, jamais sur un push ni un tag.
+# Publication : amd64 et arm64 dans la même exécution, chacune sur une machine de son type (gratuites pour un dépôt public), et dans la
+# même release. Les fichiers de mise à jour d'arm64 y portent « arm64_ » devant (noms-publies.sh) ; un seul SHA256SUMS pour les livrables.
 #   essais      sans aucun secret : tests unitaires, avec les paquets Debian de l'appliance ;
 #   construction_essai  (essai coché, par défaut) : tout dans un seul travail, clés jetables, aucun secret ; les travaux
 #               ci-dessous ne tournent que si essai est décoché ;
 #   construire  sans aucun secret : modules ZFS (paquet Debian zfs-dkms) pour le noyau de chaque socle accepté, image de
 #               l'appli, manifeste non signé → artefact ;
 #   signer      environnement protégé « publication » (relecteur obligatoire : GitHub attend l'approbation avant de
-#               donner les secrets au travail) : ajoute la paire (socle, appli) à la liste, signe le manifeste et la liste ;
-#   assembler   sans secret : .iso, .ova, image pour clé USB à partir des deux images signées
-#               → artefact ;
-#   brouillon   environnement « publication », seconde approbation : signe les empreintes des livrables, prépare une
+#               donner les secrets au travail) : ajoute la paire (socle, appli) à la liste de chaque architecture, signe les
+#               manifestes et les listes ;
+#   assembler   sans secret : .iso, .ova, clé USB (arm64 : image USB seule) à partir des deux images signées → artefact ;
+#   brouillon   environnement « publication », seconde approbation : réunit les deux architectures, signe les empreintes, prépare une
 #               release en BROUILLON, marquée préversion sauf demande contraire. La publier reste un geste humain, après
 #               les essais au banc : c'est elle qui rend la paire officielle.
 # Les deux travaux signés ne tournent que depuis la branche main : limiter aussi l'environnement « publication » à cette branche
 # (Settings › Environments › publication › Deployment branches), car une autre branche peut changer ce fichier.
 # Secrets de l'environnement « publication » : KSTORE_CLE_PRIVEE (clé privée exportée en armure, protégée par sa phrase
 # de passe) et KSTORE_CLE_PHRASE. Limites GitHub (documentation officielle, décembre 2026) : 14 Go de disque sur
-# ubuntu-24.04, 6 h par travail, fichiers de release < 2 Gio.
+# ubuntu-24.04 et ubuntu-24.04-arm, 6 h par travail, fichiers de release < 2 Gio.
 name: appliance
 on:
   workflow_dispatch:
@@ -27,7 +29,7 @@ on:
         type: boolean
         default: true
       arch:
-        description: "Architecture (arm64 : image USB pour Raspberry Pi, en essai seulement)"
+        description: "Architecture de la construction d'essai (la publication fait les deux)"
         type: choice
         options: [amd64, arm64]
         default: amd64
@@ -47,11 +49,18 @@ on:
         default: true
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash                # écrit : avec « pipefail » ; par défaut, un échec dans un tube passerait inaperçu
 env:
   DEPOT_SOCLE: ${{ github.repository_owner }}/socle-immuable-debian
 jobs:
   essais:
-    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.essai && format('["{0}"]', inputs.arch) || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -64,7 +73,7 @@ jobs:
             apt-get install -y -qq --no-install-recommends python3-pytest python3-yaml python3-pydantic \
               python3-fastapi python3-httpx python3-cryptography python3-qrcode python3-pil \
               python3-jwt python3-ldap3 python3-python-multipart python3-requests nodejs git openssl openssh-client gnupg gpgv \
-              sudo systemd zstd >/dev/null
+              sudo systemd zstd jq >/dev/null
             useradd -m essais
             # copie à lui : un test relance le générateur des schémas de ports, qui écrit dans docs/
             cp -r /w /home/essais/kstore; chown -R essais: /home/essais/kstore; cd /home/essais/kstore
@@ -73,9 +82,15 @@ jobs:
   construire:
     if: ${{ !inputs.essai }}
     needs: essais
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false         # l'autre architecture finit ; seul le travail en échec est à relancer
+      matrix:
+        include:
+          - { arch: amd64, machine: ubuntu-24.04 }
+          - { arch: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 180
-    outputs:
+    outputs:                   # même valeur dans les deux architectures
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -83,11 +98,9 @@ jobs:
           persist-credentials: false
       - id: v
         env:
-          ARCH: ${{ inputs.arch }}
           SOCLE: ${{ inputs.socle }}
           PREC: ${{ inputs.socle_precedent }}
         run: |
-          [ "$ARCH" = amd64 ] || { echo "::error::arm64 : image USB pour Raspberry Pi, pas encore publiée par ce flux"; exit 1; }
           for v in "$SOCLE" ${PREC:+"$PREC"}; do
             [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version de socle x.y.z attendue"; exit 1; }
           done
@@ -102,9 +115,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
           PREC: ${{ inputs.socle_precedent }}
+          ARCH: ${{ matrix.arch }}
         run: |
+          # fichiers de cette architecture seulement, remis à leur nom : « arm64_ » devant ceux d'arm64 dans la release du socle ;
+          # les deux motifs d'amd64 : tout ce qui ne commence pas par « ar »
+          if [ "$ARCH" = arm64 ]; then m=(-p 'arm64_*'); else m=(-p '[^a]*' -p 'a[^r]*'); fi
           for v in "$SOCLE" ${PREC:+"$PREC"}; do
-            gh release download "v$v" -R "$DEPOT_SOCLE" -D "dist/socle-$v"
+            d="dist/socle-$v"
+            gh release download "v$v" -R "$DEPOT_SOCLE" -D "$d" "${m[@]}"
+            if [ "$ARCH" = arm64 ]; then for f in "$d"/arm64_*; do mv "$f" "$d/${f##*/arm64_}"; done; fi
+            grep -qx "ARCH=$ARCH" "$d/socle.env" || { echo "::error::socle $v : pas de fichiers $ARCH"; exit 1; }
           done
       - env:
           V: ${{ steps.v.outputs.version }}
@@ -127,15 +147,15 @@ jobs:
           df -h / /mnt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appli-non-signee
+          name: appli-non-signee-${{ matrix.arch }}
           path: dist/appli-${{ steps.v.outputs.version }}
           retention-days: 7
           compression-level: 0
   signer:
     needs: construire
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main'
     environment: publication
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -143,33 +163,46 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-non-signee
-          path: appli
+          name: appli-non-signee-amd64
+          path: appli/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-non-signee-arm64
+          path: appli/arm64
       - env:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
         run: |
-          gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D socle -p socle.env -p SHA256SUMS -p SHA256SUMS.gpg
-          # noyau et niveau du socle entrent dans la liste signée : origine contrôlée d'abord
-          gpgv --keyring "$PWD/packaging/socle/socle-publication.gpg" socle/SHA256SUMS.gpg socle/SHA256SUMS
-          (cd socle && grep ' socle\.env$' SHA256SUMS | sha256sum -c -)
-          # la liste publiée est complétée, jamais recommencée (une appliance refuse une autre liste de même série) : la plus
-          # haute série de toutes les releases publiées, car une préversion n'est jamais la « dernière » release
-          etiquettes=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not)
-            | select(any(.assets[]; .name == "kstore.paires")) | .tag_name')
-          serie=0
-          for t in $etiquettes; do
-            gh release download "$t" -R "$GITHUB_REPOSITORY" -D "paires/$t" -p kstore.paires -p kstore.paires.sig
-            gpgv --keyring "$PWD/packaging/socle/kstore-publication.gpg" "paires/$t/kstore.paires.sig" "paires/$t/kstore.paires"
-            n=$(sed -n 's/^SERIE=\([0-9]\{1,9\}\)$/\1/p' "paires/$t/kstore.paires")
-            if [ "${n:-0}" -gt "$serie" ]; then serie=$n; cp "paires/$t/kstore.paires" "paires/$t/kstore.paires.sig" appli/; fi
+          for a in amd64 arm64; do
+            if [ "$a" = arm64 ]; then p=arm64_; else p=""; fi
+            s="socle/$a" d="appli/$a"
+            grep -qx "ARCH=$a" "$d/couche.env" || { echo "::error::$d : image d'une autre architecture"; exit 1; }
+            gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D "$s" -p "${p}socle.env" -p "${p}SHA256SUMS" -p "${p}SHA256SUMS.gpg"
+            if [ -n "$p" ]; then for f in "$s/$p"*; do mv "$f" "$s/${f##*/"$p"}"; done; fi
+            # noyau et niveau du socle entrent dans la liste signée : origine contrôlée d'abord
+            gpgv --keyring "$PWD/packaging/socle/socle-publication.gpg" "$s/SHA256SUMS.gpg" "$s/SHA256SUMS"
+            (cd "$s" && grep ' socle\.env$' SHA256SUMS | sha256sum -c -)
+            grep -qx "ARCH=$a" "$s/socle.env" || { echo "::error::socle $SOCLE : pas de fichiers $a"; exit 1; }
+            # une liste par architecture, complétée, jamais recommencée (une appliance refuse une autre liste de même série) : la plus
+            # haute série de toutes les releases publiées, car une préversion n'est jamais la « dernière » release
+            l="${p}kstore.paires"
+            etiquettes=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft | not)
+              | select(any(.assets[]; .name == \"$l\")) | .tag_name")
+            serie=0
+            for t in $etiquettes; do
+              gh release download "$t" -R "$GITHUB_REPOSITORY" -D "listes/$a/$t" -p "$l" -p "$l.sig"
+              gpgv --keyring "$PWD/packaging/socle/kstore-publication.gpg" "listes/$a/$t/$l.sig" "listes/$a/$t/$l"
+              n=$(sed -n 's/^SERIE=\([0-9]\{1,9\}\)$/\1/p' "listes/$a/$t/$l")
+              if [ "${n:-0}" -gt "$serie" ]; then serie=$n; cp "listes/$a/$t/$l" "$d/kstore.paires"; fi
+            done
+            # liste commencée seulement avant la première release de cette architecture : ensuite, elle serait refusée par les machines installées
+            if [ "$serie" = 0 ]; then
+              publiees=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft | not)
+                | select(any(.assets[]; .name | test(\"^${p}kstore_.*[.]manifeste$\"))) | .tag_name")
+              [ -z "$publiees" ] || { echo "::error::$l absent des releases : joindre celui de la dernière version publiée à sa release"; exit 1; }
+            fi
+            python3 packaging/socle-immuable/outils/paires.py ajouter --liste "$d/kstore.paires" --socle "$s" --appli "$d"
           done
-          # liste commencée seulement avant la première release ; ensuite, une liste recommencée serait refusée par les machines installées
-          if [ "$serie" = 0 ]; then
-            publiees=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name')
-            [ -z "$publiees" ] || { echo "::error::kstore.paires absent des releases : joindre celui de la dernière version publiée à sa release"; exit 1; }
-          fi
-          python3 packaging/socle-immuable/outils/paires.py ajouter --liste appli/kstore.paires --socle socle --appli appli
       - env:
           CLE: ${{ secrets.KSTORE_CLE_PRIVEE }}
           PHRASE: ${{ secrets.KSTORE_CLE_PHRASE }}
@@ -178,20 +211,32 @@ jobs:
           export GNUPGHOME="$RUNNER_TEMP/trousseau"
           install -d -m 0700 "$GNUPGHOME"
           printf '%s' "$CLE" | gpg --batch --import
-          for f in "appli/kstore_$V.manifeste" appli/kstore.paires; do
+          for f in appli/{amd64,arm64}/{"kstore_$V.manifeste",kstore.paires}; do
             printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign --output "$f.sig" "$f"
             gpgv --keyring "$PWD/packaging/socle/kstore-publication.gpg" "$f.sig" "$f"
           done
           gpgconf --kill all; rm -rf "$GNUPGHOME"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appli-signee
-          path: appli
+          name: appli-signee-amd64
+          path: appli/amd64
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appli-signee-arm64
+          path: appli/arm64
           retention-days: 7
           compression-level: 0
   assembler:
     needs: [construire, signer]
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false         # l'autre architecture finit ; seul le travail en échec est à relancer
+      matrix:
+        include:
+          - { arch: amd64, machine: ubuntu-24.04, formats: 'iso,usb,ova' }
+          - { arch: arm64, machine: ubuntu-24.04-arm, formats: usb }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -199,37 +244,50 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-signee
+          name: appli-signee-${{ matrix.arch }}
           path: dist/appli
       - env:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
-          V: ${{ needs.construire.outputs.version }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          gh release download "v$SOCLE" -R "$DEPOT_SOCLE" -D "dist/socle-$SOCLE"
+          # fichiers de cette architecture seulement, remis à leur nom : « arm64_ » devant ceux d'arm64 dans la release du socle ;
+          # les deux motifs d'amd64 : tout ce qui ne commence pas par « ar »
+          if [ "$ARCH" = arm64 ]; then m=(-p 'arm64_*'); else m=(-p '[^a]*' -p 'a[^r]*'); fi
+          for v in "$SOCLE" ${PREC:+"$PREC"}; do
+            d="dist/socle-$v"
+            gh release download "v$v" -R "$DEPOT_SOCLE" -D "$d" "${m[@]}"
+            if [ "$ARCH" = arm64 ]; then for f in "$d"/arm64_*; do mv "$f" "$d/${f##*/arm64_}"; done; fi
+            grep -qx "ARCH=$ARCH" "$d/socle.env" || { echo "::error::socle $v : pas de fichiers $ARCH"; exit 1; }
+          done
+      - env:
+          SOCLE: ${{ inputs.socle }}
+          V: ${{ needs.construire.outputs.version }}
+          FORMATS: ${{ matrix.formats }}
+        run: |
           # /var/tmp : dossier de la machine, pas la couche du conteneur (le noyau refuse un overlay sur un overlay)
           sudo install -d -m 0755 /mnt/construction
           docker run --rm --privileged -v /dev:/dev -v /mnt/construction:/var/tmp -v "$PWD:/w" -w /w \
-            -e V -e SOCLE -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
+            -e V -e SOCLE -e FORMATS -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends squashfs-tools zstd fdisk dosfstools e2fsprogs xorriso mtools qemu-utils \
               xz-utils gnupg gpgv python3 systemd-boot-efi cryptsetup-bin >/dev/null
             packaging/build-appli.sh livrables "$V" --socle "/w/dist/socle-$SOCLE" --appli /w/dist/appli --sans-signature \
-              --formats iso,usb,ova'
-          df -h / /mnt
+              --formats "$FORMATS"'
+          df -h /
           # fichiers de release : moins de 2 Gio chacun
-          ! find "dist/livrables-$V" -type f -size +2097151k | grep . || { echo "::error::fichier de 2 Gio ou plus"; exit 1; }
+          ! find "dist/livrables-$V" dist/appli -type f -size +2097151k | grep . || { echo "::error::fichier de 2 Gio ou plus"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: livrables
+          name: livrables-${{ matrix.arch }}
           path: dist/livrables-${{ needs.construire.outputs.version }}
           retention-days: 7
           compression-level: 0
   brouillon:
     needs: [construire, assembler]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    if: github.ref == 'refs/heads/main'
     environment: publication
     permissions:
       contents: write          # release en brouillon
@@ -239,37 +297,79 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: livrables
-          path: livrables
+          name: livrables-amd64
+          path: livrables/amd64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: appli-signee
-          path: appli
+          name: livrables-arm64
+          path: livrables/arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-signee-amd64
+          path: appli/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appli-signee-arm64
+          path: appli/arm64
+      # les deux architectures dans un seul dossier, tout contrôlé avant que la clé n'entre en jeu
+      - env:
+          SOCLE: ${{ inputs.socle }}
+          V: ${{ needs.construire.outputs.version }}
+        run: |
+          # une construction d'essai (clés jetables) ne se publie jamais
+          ! find livrables appli -iname '*essai*' | grep . || { echo "::error::fichiers d'essai : publication refusée"; exit 1; }
+          mkdir publie
+          for a in amd64 arm64; do
+            grep -qx "ARCH=$a" "appli/$a/couche.env" || { echo "::error::appli/$a : image d'une autre architecture"; exit 1; }
+            [ "$(cat "livrables/$a/PAIRE")" = "$SOCLE:$V" ] || { echo "::error::livrables/$a : une autre paire que $SOCLE:$V"; exit 1; }
+            (cd "livrables/$a" && sha256sum --quiet -c SHA256SUMS)
+            # ni PAIRE, ni les .sha256 (SHA256SUMS les contient)
+            rm "livrables/$a/PAIRE" "livrables/$a/"*.sha256
+          done
+          # un seul SHA256SUMS ; la page de setup, faite par les deux, est la même
+          sort -u -k2 -k1,1 livrables/{amd64,arm64}/SHA256SUMS > SHA256SUMS
+          rm livrables/{amd64,arm64}/SHA256SUMS
+          # le paquet Debian reste dans l'image, jamais publié seul ; son descriptif (version, notes) ne dépend pas de l'architecture
+          mv appli/amd64/paquet/kstore-latest.json .
+          rm -r appli/{amd64,arm64}/paquet
+          bash packaging/socle-immuable/construction/noms-publies.sh arm64 appli/arm64
+          reunir() {
+            local f n
+            for f in "$@"; do
+              n="publie/${f##*/}"
+              [ ! -e "$n" ] || cmp "$f" "$n" || { echo "::error::${f##*/} : deux fichiers différents du même nom"; exit 1; }
+              mv -f "$f" "$n"
+            done
+          }
+          reunir livrables/{amd64,arm64}/*
+          diff <(cut -c67- SHA256SUMS | sort) <(find publie -type f -printf '%f\n' | sort) || { echo "::error::SHA256SUMS : pas la liste exacte des livrables"; exit 1; }
+          reunir SHA256SUMS kstore-latest.json appli/{amd64,arm64}/*
+          (cd publie && sha256sum --quiet -c SHA256SUMS)
+          for f in "kstore-$V.ova" "kstore-$V-amd64.iso" "kstore-$V-usb-amd64.img.xz" "kstore-$V-usb-arm64.img.xz" kstore-setup.html kstore-latest.json \
+                   {,arm64_}{"kstore_$V.manifeste",kstore.paires}{,.sig}; do
+            [ -s "publie/$f" ] || { echo "::error::$f absent : release incomplète"; exit 1; }
+          done
       - env:
           CLE: ${{ secrets.KSTORE_CLE_PRIVEE }}
           PHRASE: ${{ secrets.KSTORE_CLE_PHRASE }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/trousseau"
+          install -d -m 0700 "$GNUPGHOME"
+          printf '%s' "$CLE" | gpg --batch --import
+          printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign \
+            --output publie/SHA256SUMS.gpg publie/SHA256SUMS
+          gpgconf --kill all; rm -rf "$GNUPGHOME"
+          gpgv --keyring "$PWD/packaging/socle/kstore-publication.gpg" publie/SHA256SUMS.gpg publie/SHA256SUMS
+      - env:
           GH_TOKEN: ${{ github.token }}
           SOCLE: ${{ inputs.socle }}
           PREVERSION: ${{ inputs.preversion }}
           V: ${{ needs.construire.outputs.version }}
         run: |
-          # une construction d'essai (clés jetables) ne se publie jamais
-          ! find livrables appli -iname '*essai*' | grep . || { echo "::error::fichiers d'essai : publication refusée"; exit 1; }
-          (cd livrables && sha256sum --quiet -c SHA256SUMS)
-          export GNUPGHOME="$RUNNER_TEMP/trousseau"
-          install -d -m 0700 "$GNUPGHOME"
-          printf '%s' "$CLE" | gpg --batch --import
-          printf '%s' "$PHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --detach-sign \
-            --output livrables/SHA256SUMS.gpg livrables/SHA256SUMS
-          gpgconf --kill all; rm -rf "$GNUPGHOME"
-          gpgv --keyring "$PWD/packaging/socle/kstore-publication.gpg" livrables/SHA256SUMS.gpg livrables/SHA256SUMS
-          # ni PAIRE, ni les .sha256 (SHA256SUMS les contient), ni le paquet Debian (dans l'image, jamais publié seul)
-          mapfile -t fichiers < <(find livrables appli -maxdepth 1 -type f ! -name PAIRE ! -name '*.sha256')
-          fichiers+=(appli/paquet/kstore-latest.json)
-          { echo "kstore $V, socle $SOCLE."; echo; jq -r '.notes[0:120000]' appli/paquet/kstore-latest.json; } > notes.md
+          { echo "kstore $V, socle $SOCLE, amd64 et arm64."; echo; jq -r '.notes[0:120000]' publie/kstore-latest.json; } > notes.md
           genre=(--prerelease); [ "$PREVERSION" != false ] || genre=()
           gh release create "v$V" -R "$GITHUB_REPOSITORY" --draft "${genre[@]}" --target "$GITHUB_SHA" --title "kstore $V" \
-            --notes-file notes.md "${fichiers[@]}"
+            --notes-file notes.md publie/*
   # Construction d'essai : socle construit depuis la copie du dépôt, image de l'appli, paire, livrables, dans un seul
   # travail. Clés créées pour ce travail et perdues avec lui ; aucun secret, rien de publié.
   construction_essai:

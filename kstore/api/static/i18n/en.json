@@ -4671,6 +4671,7 @@
 "image écrite illisible ou version différente": "written image unreadable or of a different version",
 "image écrite sans /sbin/init": "written image without /sbin/init",
 "mise en service d'une mise à jour en cours : réessayer dans quelques minutes": "an update is being put into service: try again in a few minutes",
+"version à l'essai, travaux suspendus jusqu'à sa confirmation : réessayer dans quelques minutes": "version on trial, jobs suspended until it is confirmed: try again in a few minutes",
 "écriture d'une image de mise à jour": "writing an update image",
 "mise à jour du cluster en cours": "cluster update in progress",
 "restauration en cours": "restore in progress",

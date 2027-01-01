@@ -32,7 +32,7 @@ def fichiers():
     """Fichiers publiés : ceux du dépôt, moins .publication-ignore (absent de la copie publique, où tout est publié)."""
     noms = _git('ls-files', '-z')
     if noms is None:
-        return [str(p.relative_to(ICI)) for p in ICI.rglob('*') if p.is_file()]
+        return [n for p in ICI.rglob('*') if p.is_file() and not FIGES.search(n := str(p.relative_to(ICI)))]
     if (ICI / '.publication-ignore').is_file():
         noms = set(noms) - set(_git('ls-files', '-z', '-ci', '--exclude-from=.publication-ignore'))
     return [n for n in noms if (ICI / n).is_file() and not FIGES.search(n)]

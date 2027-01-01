@@ -18,3 +18,4 @@ gnupg gpgv kmod rsync`.
 
 GitHub does the same with `.github/workflows/appliance.yml`. Started with `essai` ticked (the default), it needs no secret: it builds the base
 system and kstore with throwaway keys and keeps the files (`kstore-essai-…`) for 7 days. Use them for testing only.
+Unticked, one run builds amd64 (ISO, OVA, USB image) and arm64 (USB image for Raspberry Pi) and prepares one draft release.

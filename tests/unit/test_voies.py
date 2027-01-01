@@ -452,6 +452,80 @@ def test_minuterie_reportee_puis_relancee(ici, monkeypatch, capsys):
     assert ctl('snapshot-run', 'horaire') == 0 and appels == ['snapshot.run']
 
 
+@pytest.fixture
+def essai(ici, monkeypatch):
+    """Appliance à deux images dont l'appli est à l'essai tant que e.oui est vrai."""
+    e = types.SimpleNamespace(oui=True, epuises=False, systeme=False)
+    monkeypatch.setattr(sk, 'actif', lambda: True)
+    monkeypatch.setattr(sk, 'socle', lambda: types.SimpleNamespace(
+        en_essai=lambda: e.systeme, essais_epuises=lambda: e.epuises, deux_images=lambda: True,
+        _couches=lambda: types.SimpleNamespace(essai_en_cours=lambda: 'x' if e.oui else None)))
+    return e
+
+
+def test_essai_minuteries_reportees_sauf_la_replication(ici, essai):
+    v.suspendre_essai()
+    assert not v.en_pause() and v.en_essai()
+    assert v.reporter('kstore-snap-horaire.service') and v.reporter('kstore-recycle.service')
+    assert not v.reporter('kstore-replication-dist.service')
+    with v.operation('snapshot.create', True), v.operation('ha.switchover', True):     # le moteur reste ouvert
+        pass
+    # réplication reportée par la pause d'avant la bascule : elle repart dès la levée, le reste attend la confirmation
+    v._poser('services', True)
+    assert v.reporter('kstore-replication-dist.service')
+    ici.lances.clear()
+    v.lever()
+    assert [a[-1] for a in ici.lances if a[1] == 'start'] == ['kstore-replication-dist.service']
+    assert json.loads(Path(v.MINUTERIES).read_text()) == ['kstore-recycle.service', 'kstore-snap-horaire.service']
+    v.lever_essai()                                          # pas encore confirmée : rien ne bouge
+    assert v.en_essai()
+    essai.oui = False
+    ici.lances.clear()
+    v.lever_essai()
+    v.reprendre()
+    assert [a[-1] for a in ici.lances if a[1] == 'start'] == ['kstore-recycle.service', 'kstore-snap-horaire.service']
+    assert not v.en_essai() and not Path(v.MINUTERIES).exists()
+
+
+def test_essai_borne_et_illisible(ici, essai, monkeypatch):
+    v.suspendre_essai()
+    ici.t[0] += v.ESSAI_MAX - 1
+    v.suspendre_essai()                                      # moteur relancé : la fin ne recule pas
+    assert v.en_essai()
+    ici.t[0] += 2
+    v.suspendre_essai()
+    assert not v.en_essai() and not v.reporter('kstore-recycle.service')
+    essai.oui, essai.systeme = False, True
+    assert v.a_l_essai()
+    essai.epuises = True                                     # dernier recours : cette version reste, rien à attendre
+    assert not v.a_l_essai()
+    monkeypatch.setattr(sk, 'socle', lambda: 1 / 0)
+    assert v.a_l_essai()
+    monkeypatch.setattr(sk, 'actif', lambda: False)          # hors appliance
+    assert not v.a_l_essai()
+
+
+def test_essai_interface_refuse_les_seuls_travaux_sur_les_donnees(page, tmp_path, monkeypatch):
+    f = tmp_path / 'essai-api.json'
+    monkeypatch.setattr(travaux, 'ESSAI', str(f))
+    f.write_text(json.dumps({'fin': time.clock_gettime(time.CLOCK_BOOTTIME) + 600}))
+    r = page.c.post('/api/snapshots', json={})
+    assert r.status_code == 503 and r.headers['Retry-After'] == '60' and r.json()['detail'] == v.ESSAI
+    assert page.c.post('/api/socle/integrite').status_code != 503
+    f.unlink()
+    assert page.c.post('/api/snapshots', json={}).status_code != 503
+
+
+def test_essai_ni_replication_ni_haute_disponibilite():
+    routeurs = (main.router, main.vsphere.router, main.appbackup.router, main.acces.router, main.socle.router, main.majcluster.router)
+    chemins = {x.path for r in routeurs for x in r.routes if x.methods - {'GET', 'HEAD'}}
+    vus = {c for c in chemins if main.DONNEES.fullmatch(c)}
+    assert not [c for c in vus if re.search(r'/(ha|repl|network|socle|immuable|setup|login)\b', c)], vus
+    for c in ('/api/apply', '/api/snapshots', '/api/snapshots/rollback', '/api/storage/expand', '/api/storage/jobs/{name}/run', '/api/disks/wipe',
+              '/api/v1/appbackup/run', '/api/v1/vsphere/datastores', '/api/agregat/redimensionner', '/api/updates/apply', '/api/config/import'):
+        assert c in vus, c
+
+
 def test_minuteries_gardees_si_systemd_est_muet(ici, monkeypatch):
     v._poser('services', True)
     v.reporter('kstore-snap-a.service')
