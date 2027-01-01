@@ -171,7 +171,7 @@ def appli() -> Appli:
     ap = Appli.depuis_env('kstore', __version__, base=Path(db.DB))
     ap.donnees, ap.pages, ap.depot_maj, ap.langue_defaut = d, PAGES, '', langue_defaut(d)
     ap.hote = ap.hote or socket.gethostname()
-    ap.appliance = True                      # le code d'enrôlement est sur la console, même sur un paquet Debian
+    ap.appliance = True                      # le code de premier accès est sur la console, même sur un paquet Debian
     ap.etapes_installation = ('machine', 'sauvegarde')
     ap.jetons_anciens, ap.jeton_vu_pas = {'ks': 'id_secret'}, 3600
     ap.confirmer_acces = True
@@ -212,7 +212,7 @@ def poser_oidc_fichier(a, d: dict, secret: str | None) -> None:
 def en_attente(stock) -> str | None:
     """Compte préparé, dont la double authentification reste à enregistrer, quand c'est le seul administrateur."""
     r = stock.lire("SELECT utilisateur, totp_etat FROM socle_comptes WHERE role='admin'")
-    return r[0]['utilisateur'] if len(r) == 1 and r[0]['totp_etat'] == 'pending' else None
+    return r[0]['utilisateur'] if len(r) == 1 and r[0]['totp_etat'] in _acces.TOTP_A_FAIRE else None
 
 
 @contextlib.contextmanager

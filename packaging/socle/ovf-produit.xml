@@ -40,7 +40,7 @@
       </Property>
       <Property ovf:key="kstore.admin_password" ovf:type="string" ovf:userConfigurable="true" ovf:value="" ovf:qualifiers="MaxLen(200)" ovf:password="true">
         <Label ovf:msgid="kstore.admin_password.label">Mot de passe administrateur</Label>
-        <Description ovf:msgid="kstore.admin_password.description">12 caractères minimum. Vide : un code d'enrôlement est affiché sur la console de la VM.</Description>
+        <Description ovf:msgid="kstore.admin_password.description">12 caractères minimum. Vide : un code de premier accès est affiché sur la console de la VM.</Description>
       </Property>
       <Property ovf:key="kstore.admin_totp" ovf:type="boolean" ovf:userConfigurable="true" ovf:value="false">
         <Label ovf:msgid="kstore.admin_totp.label">Activer la double authentification (TOTP)</Label>
@@ -72,7 +72,7 @@
     <Msg ovf:msgid="kstore.admin_user.label">Administrator username</Msg>
     <Msg ovf:msgid="kstore.admin_user.description">Account of the administration interface https://&lt;address&gt;/: lowercase, 3 to 32 characters, starting with a letter, then letters, digits, "_" or "-".</Msg>
     <Msg ovf:msgid="kstore.admin_password.label">Administrator password</Msg>
-    <Msg ovf:msgid="kstore.admin_password.description">At least 12 characters. Empty: an enrolment code is shown on the VM console.</Msg>
+    <Msg ovf:msgid="kstore.admin_password.description">At least 12 characters. Empty: a first access code is shown on the VM console.</Msg>
     <Msg ovf:msgid="kstore.admin_totp.label">Enable two-factor authentication (TOTP)</Msg>
     <Msg ovf:msgid="kstore.admin_totp.description">Checked: the first sign-in asks to register an authenticator app (QR code), then every sign-in asks for the 6-digit code.</Msg>
     <Msg ovf:msgid="kstore.root_password.label">Root password of the machine</Msg>

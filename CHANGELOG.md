@@ -12,5 +12,7 @@ First public version.
 - Encrypted application backup, including backups made by kstore 1.9.x
 - Signed, read-only system with automatic return to the previous version
 - ISO, OVA and USB image
+- Restores and updates never interrupted by a requested restart
+- Console: short home screen, one language at a time
 
 Alpha version: try it first and keep backups.

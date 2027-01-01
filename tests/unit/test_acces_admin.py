@@ -35,7 +35,7 @@ def test_document_ip_fixe_valide():
     m = cfg.network.management
     assert (m.mode, m.address, m.gateway, m.dns, m.search) == ('static', '198.51.100.20/24', '198.51.100.254',
                                                                ['198.51.100.1', '198.51.100.2'], ['exemple.lan'])
-    assert cfg.admin is None                      # sans mot de passe : code d'enrôlement en console
+    assert cfg.admin is None                      # sans mot de passe : code de premier accès en console
 
 
 def test_document_dhcp_et_admin_avec_totp():
@@ -192,7 +192,7 @@ def test_assistant_avec_totp_par_defaut():
     j = r.json()
     assert r.status_code == 200 and j['qr_svg'].startswith('<svg') and j['totp_secret'] in j['otpauth'], j
     # sans le code : pas de session, et le mot de passe seul n'en ouvre pas (assistant abandonné)
-    assert comptes() == {'kstore-admin': 'pending'} and c.get('/api/me').status_code == 401
+    assert comptes() == {'kstore-admin': 'choix'} and c.get('/api/me').status_code == 401
     assert c.post('/api/login/local', json={'username': 'kstore-admin', 'password': MDP}).status_code == 401
     r = c.post('/api/v1/setup/totp', json={'session': sess, 'code': code(j['totp_secret'])})
     assert r.status_code == 200, r.text
@@ -206,9 +206,5 @@ def test_qr_svg_toujours_fourni():
 
 # ---------------------------------------------------------------------------------------------- console
 def test_banniere_console_fr_en():
-    t = cli.issue_texte(['198.51.100.20', 'fe80::1'], None, None, ['kstore-admin'])
-    assert 'https://198.51.100.20/' in t and 'fe80' not in t
-    assert 'Compte administrateur / Administrator account : kstore-admin' in t
-    assert 'sudo kstore-ctl reset-admin' in t and 'kstore-ops' in t
-    t = cli.issue_texte([], 'AAAA-BBBB-CCCC-DDDD')
-    assert 'Code d\'enrôlement / Enrolment code : AAAA-BBBB-CCCC-DDDD' in t and 'no IPv4 address' in t
+    t = cli.issue_texte([], cli.accueil({'comptes': [], 'attente': None, 'code': 'AAAA-BBBB-CCCC-DDDD'}))
+    assert 'Code de premier accès / First access code : AAAA-BBBB-CCCC-DDDD' in t and 'https' not in t

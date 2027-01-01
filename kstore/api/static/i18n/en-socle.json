@@ -49,6 +49,7 @@
 "bloc altéré détecté": "altered block detected",
 "blocs lus": "blocks read",
 "caractère refusé dans une valeur du réseau": "character rejected in a network value",
+"clavier : fr ou us": "keyboard: fr or us",
 "clé SSH refusée : illisible, ou RSA de moins de 3072 bits": "SSH key rejected: unreadable, or RSA below 3072 bits",
 "clé SSH refusée : une clé publique par ligne (ed25519, ecdsa ou rsa), sans option": "SSH key rejected: one public key per line (ed25519, ecdsa or rsa), without options",
 "clé de signature de la configuration absente du disque de données": "configuration signing key missing from the data disk",
@@ -230,6 +231,7 @@
 "réglages : objet attendu": "settings: object expected",
 "réinitialisation : disque de données absent, rien n'est effacé": "reset: data disk missing, nothing is erased",
 "réinitialisation : reglages ou donnees": "reset: reglages or donnees",
+"réinitialisation refusée : nom de la machine différent": "reset rejected: different machine name",
 "réinstallation": "reinstallation",
 "réinstallation possible seulement depuis le support d'installation (« Dépanner une machine installée »)": "reinstallation is only possible from the installation media (Repair an installed machine)",
 "section .cmdline de l'UKI illisible": ".cmdline section of the UKI unreadable",
@@ -460,6 +462,10 @@
 [
 "configuration de la destination non reprise : ([\\s\\S]*?)",
 "configuration from the destination not used: {1}"
+],
+[
+"configuration illisible, donc non sauvegardée \\(([\\s\\S]*?)\\)",
+"configuration unreadable, so not backed up ({1})"
 ],
 [
 "configuration non sauvegardée avant l'arrêt : ([\\s\\S]*?)",
@@ -806,8 +812,16 @@
 "reset incomplete: {1}"
 ],
 [
+"réinitialisation refusée : configuration illisible, donc non sauvegardée \\(([\\s\\S]*?)\\)",
+"reset rejected: configuration unreadable, so not backed up ({1})"
+],
+[
 "réinitialisation refusée : ([\\s\\S]*?)",
 "reset rejected: {1}"
+],
+[
+"réinitialisation refusée : ([\\s\\S]*?) \\(menu de la console, root\\)",
+"reset rejected: {1} (console menu, root)"
 ],
 [
 "réinitialisation refusée par l'appli : ([\\s\\S]*?)",

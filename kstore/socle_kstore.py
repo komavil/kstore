@@ -404,7 +404,7 @@ def installation_questions(langue: str, montage: str, mode: str) -> int:
     """SOCLE_INSTALLATION_QUESTIONS (installateur de l'ISO) : réglages du premier démarrage déposés sur le disque de données, lus par
     kstore-ctl firstboot. Fichier de setup branché : recopié là (/etc/kstore/installation.json), aucune question, le support peut être
     retiré ; sinon emplacement de configuration de l'ISO (/etc/kstore/install-config.yaml) ; sinon questions : nom d'hôte, réseau de
-    management (DHCP ou IP fixe). Le compte admin se crée ensuite dans l'interface (code d'enrôlement affiché en console).
+    management (DHCP ou IP fixe). Le compte admin se crée ensuite dans l'interface (code de premier accès affiché en console).
     Données gardées : seuls le nom et le réseau en seront appliqués, les comptes et le stockage restent ceux des données."""
     from . import firstconfig
     fr = langue != 'en'

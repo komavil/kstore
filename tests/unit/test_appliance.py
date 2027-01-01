@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """kstore sur ksocle.appliance : identité de la console, copie à l'arrêt, réinitialisation, accès système, aucun code en double."""
 import json
+import os
 import pathlib
 import re
 import socket
 import subprocess
+import sys
+import types
 
 import pytest
 from ksocle.appliance import controle
@@ -141,7 +144,7 @@ def test_destination(tmp_path, monkeypatch, capsys):
         def supprimer(self, nom):
             (self.d / nom).unlink()
     dests = []
-    monkeypatch.setattr(ab, 'config', lambda: {'destinations': dests})
+    monkeypatch.setattr(ab, 'config', lambda strict=False: {'destinations': dests})
     monkeypatch.setattr(ab, '_secrets_lire', dict)
     monkeypatch.setattr(ab, '_Dest', Dest)
     monkeypatch.setattr(appliance.os, 'makedirs', lambda *a, **k: None)
@@ -160,6 +163,21 @@ def test_destination(tmp_path, monkeypatch, capsys):
     b.rmdir()                                         # une destination en panne : l'autre a sa copie, l'échec est dit
     assert appliance.destination(['envoyer', str(src), 'k2.kconf']) == 1 and (a / 'k2.kconf').exists()
     assert 'injoignable' in capsys.readouterr().err
+
+
+def test_reglages_de_sauvegarde_illisibles(tmp_path, monkeypatch, capsys):
+    """65 pour des réglages illisibles, jamais « aucune destination » ; la page, elle, montre les réglages par défaut."""
+    from kstore.agent import appbackup as ab
+    monkeypatch.setattr(ab, 'CONF', str(tmp_path / 'appbackup.json'))
+    assert appliance.destination(['lister']) == appliance.SANS_DESTINATION
+    for abime in ('{"destinations": [', '{"destinations": [{"type": "inconnu"}]}'):
+        (tmp_path / 'appbackup.json').write_text(abime)
+        capsys.readouterr()
+        assert appliance.destination(['lister']) == 65 and 'illisibles' in capsys.readouterr().err
+        assert ab.config() == ab.DEFAUT
+    (tmp_path / 'appbackup.json').unlink()
+    (tmp_path / 'appbackup.json').mkdir()                      # ne se lit pas (OSError), même pour root
+    assert appliance.destination(['lister']) == 65
 
 
 # ================================================================================================ réinitialisation
@@ -234,6 +252,54 @@ def test_reinitialisation_ne_lance_aucune_commande_de_stockage(tmp_path, monkeyp
     assert set(cmds) <= {'mount', 'umount', 'cp'}
     src = (RACINE / 'kstore/reinit.py').read_text()
     assert not re.search(r'wipefs|mkfs|zpool|lvremove|vgremove|mdadm|drbdadm|sgdisk|blkdiscard|/dev/', src)
+
+
+def test_reinitialisation_n_entre_jamais_dans_un_volume_monte(tmp_path):
+    """Vrais montages dans un espace de noms (unshare) : volume ordinaire, volume lié du même disque, deux dossiers gardés par le
+    socle imbriqués. Tout le reste est effacé, les sauvegardes locales restent."""
+    espace = ['unshare', '--map-root-user', '--mount', '--propagation', 'private']
+    if subprocess.run([*espace, 'true'], capture_output=True, timeout=20).returncode:
+        pytest.skip('espace de noms refusé ici')
+    code = """
+import subprocess, sys
+from pathlib import Path
+from kstore import reinit
+t = Path(sys.argv[1]); var, disque, volume = t / 'var', t / 'disque', t / 'volume'
+def monter(*a): subprocess.run(['mount', *map(str, a)], check=True)
+for d in (var, disque / 'sous/ordinaire', disque / 'sous/lie', disque / 'appbackup', volume): d.mkdir(parents=True)
+for f in (disque / 'base', disque / 'sous/reglage', disque / 'appbackup/a.kbak', disque / '.socle-init', volume / 'donnee'): f.write_text('x')
+monter('--bind', disque, var)
+monter('-t', 'tmpfs', 't', var / 'sous/ordinaire'); (var / 'sous/ordinaire/donnee').write_text('x')
+monter('--bind', volume, var / 'sous/lie')
+reinit.dossiers, reinit.GARDES, reinit.MARQUE, reinit._contenu_initial = lambda: [str(var)], (str(var / 'appbackup'),), str(t / 'm/marque'), lambda c: None
+assert reinit.crochet(['appliquer', 'reglages']) == 0
+print(sorted(str(p.relative_to(var)) for p in var.rglob('*')))
+"""
+    p = subprocess.run([*espace, sys.executable, '-c', code, str(tmp_path)], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, 'PYTHONPATH': os.pathsep.join(sys.path)})
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines()[-1] == str(['.socle-init', 'appbackup', 'appbackup/a.kbak', 'sous', 'sous/lie', 'sous/lie/donnee',
+                                             'sous/ordinaire', 'sous/ordinaire/donnee'])
+    assert (tmp_path / 'volume/donnee').exists()
+
+
+def test_reinitialisation_incomplete_rien_ne_demarre(tmp_path, monkeypatch):
+    """Marque du socle encore là : ni moteur, ni interface ; l'accueil le dit et n'affiche ni compte ni code."""
+    from kstore import cli
+    for u in ('agent', 'api', 'ha', 's3', 'repl-sshd', 'witness'):
+        u_ = (RACINE / f'packaging/systemd/kstore-{u}.service').read_text()
+        assert '\nConditionPathExists=!/run/socle/conf/reinit.json\n' in u_[:u_.index('[Service]')], u
+    monkeypatch.setattr(socle_kstore, 'actif', lambda: True)
+    monkeypatch.setattr(socle_kstore, 'socle', lambda: types.SimpleNamespace(CONF=str(tmp_path)))
+    monkeypatch.setattr(cli, 'ACCUEIL', str(tmp_path / 'i/accueil.json'))
+    monkeypatch.setattr(cli, 'ISSUE', str(tmp_path / 'i/kstore.issue'))
+    assert not reinit.en_attente()
+    (tmp_path / 'reinit.json').write_text('{"choix": "reglages"}')
+    for geste in (cli.firstboot, cli.banniere):
+        geste()
+        a = json.loads((tmp_path / 'i/accueil.json').read_text())
+        assert a == cli.REINIT_INACHEVEE and 'INCOMPLÈTE' in (tmp_path / 'i/kstore.issue').read_text()
+        (tmp_path / 'i/accueil.json').unlink()
 
 
 def test_apres_reinitialisation_aucun_disque_du_premier_demarrage():

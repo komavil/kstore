@@ -321,7 +321,7 @@ def _socle_voie_etat(_a):
     """État lu toutes les deux secondes par la page : ce qui attend est relevé au plus toutes les 15 s, dans un fil à part."""
     e = _sk().voie_etat()
     r = _releve_voie()
-    return {**e, 'occupe': r['occupe'], 'bloques': r['bloques'], 'pause': bool(voie.en_pause())}
+    return {**e, 'occupe': r['occupe'], 'bloques': r['bloques'], 'pause': bool(voie.en_pause()), 'intouchables': voie.intouchables()}
 
 
 _releve = {'t': 0.0, 'occupe': [], 'bloques': [], 'fil': None}
@@ -353,11 +353,21 @@ def _releve_voie() -> dict:
 
 
 def _socle_redemarrage_complet(a: dict):
-    """Issue toujours ouverte, même travail bloqué ou interface compromise : ni verrou ni crochet, mais jamais par surprise."""
+    """Possible même travail bloqué ou interface compromise : ni verrou ni crochet, mais jamais par surprise, et jamais au milieu d'une
+    restauration, de l'écriture d'une image ou d'une mise en service."""
     sk = _sk()
+    voie.exiger_interruptible()
     if a.get('forcer') is not True and (ici := voie.interrompus()):
         raise PlanError(voie.a_confirmer(ici))
     return sk.redemarrage_complet(_confirmation(a))
+
+
+def _sans_couper(f):
+    """Redémarrage ou extinction : jamais au milieu de ce que voie.intouchables protège."""
+    def g(a: dict):
+        voie.exiger_interruptible()
+        return f(a)
+    return g
 
 
 def _hors_cle(quoi: str, f):
@@ -453,10 +463,10 @@ OPS = {
     'updates.upgrade': (True, _hors_cle('mise à jour du système', lambda a: system.updates_upgrade(a.get('packages') or None))),
     'updates.hold': (True, lambda a: system.updates_hold(_str(a, 'package', 100), bool(a.get('hold')))),
     'hw.set': (True, lambda a: system.materiel_set(a.get('reglages') or {})),
-    'reboot': (True, lambda a: system.reboot()),
+    'reboot': (True, _sans_couper(lambda a: system.reboot())),
     'usb.save': (True, lambda a: {'enregistrement': usbsys.demander_enregistrement()} if usbsys.actif() else {}),
     'usb.basculer': (True, _hors_cle('changement de version', _confirmee('changement de version', lambda a: usbsys.basculer(_str(a, 'slot', 1))))),
-    'poweroff': (True, lambda a: system.poweroff()),
+    'poweroff': (True, _sans_couper(lambda a: system.poweroff())),
     # compte console kstore-ops des images classiques : même mot de passe que le compte admin créé ou changé dans l'interface (1.7.5)
     'console.account': (True, lambda a: system.console_account(_str(a, 'password', 128, False))),
     'selfupdate.start': (True, _hors_cle('mise à jour de kstore', _confirmee('installation d\'un paquet', lambda a: system.selfupdate_start(
@@ -577,8 +587,8 @@ OPS = {
     'socle.maj_verifier': (False, lambda a: _sk().maj_verifier(_socle_src(a))),
     'socle.maj_lancer': (True, _hors_cle('mise à jour', _socle_maj_lancer)),
     'socle.maj_statut': (False, _socle_maj_statut),
-    'socle.basculer': (True, _hors_cle('changement de version', lambda a: _sk().basculer(_str(a, 'version', 20), _confirmation(a),
-                                                                             _socle_couche(a, requise=True)))),
+    'socle.basculer': (True, _hors_cle('changement de version', _sans_couper(lambda a: _sk().basculer(
+        _str(a, 'version', 20), _confirmation(a), _socle_couche(a, requise=True))))),
     # mise en service sans vrai redémarrage (kstore/voie.py)
     'socle.voie_etat': (False, _socle_voie_etat),
     'socle.voie_decision': (False, lambda a: _sk().voie_decision(_socle_voie(a))),

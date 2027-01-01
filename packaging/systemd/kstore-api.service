@@ -4,6 +4,8 @@ After=kstore-agent.service kstore-firstboot.service kstore-coupure.service netwo
 # système immuable : arrêté avant la dernière lecture des réglages, qui n'ont alors plus rien à changer
 After=socle-config-arret.service
 Wants=kstore-agent.service kstore-coupure.service network-online.target
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=simple

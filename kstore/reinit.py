@@ -10,10 +10,11 @@ reviennent en restaurant une sauvegarde de l'application (storage.reprendre) et 
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
+
+from ksocle.appliance.effacer import vider
 
 CHOIX = ('reglages', 'donnees')
 MARQUE = '/var/lib/kstore-agent/reinitialisee'
@@ -42,20 +43,6 @@ def dossiers() -> list[str]:
     return [d for d in socle().app_conf().get('SOCLE_PERSISTE', '').split() if d.startswith('/') and '..' not in d]
 
 
-def _vider(d: str) -> None:
-    """Contenu d'un dossier du disque de données ; ni lien suivi, ni montage traversé, ni élément de GARDES touché."""
-    if os.path.islink(d) or not os.path.isdir(d):
-        return
-    ici = os.lstat(d).st_dev
-    for e in os.scandir(d):
-        if e.path in GARDES or e.name == '.socle-init':
-            continue
-        if not e.is_dir(follow_symlinks=False):
-            os.unlink(e.path)
-        elif e.stat(follow_symlinks=False).st_dev == ici and not os.path.ismount(e.path):
-            shutil.rmtree(e.path)
-
-
 def _contenu_initial(cibles: list[str]) -> None:
     """Dossiers et fichiers que l'image pose dans ces dossiers (private de samba, sm de nfs…) : l'initramfs ne les recopie qu'au
     premier démarrage. Montage de la seule racine : ce que les montages du disque de données cachent y est visible."""
@@ -72,6 +59,13 @@ def _contenu_initial(cibles: list[str]) -> None:
         os.rmdir(m)
 
 
+def en_attente() -> bool:
+    """La marque du socle ne part qu'une fois tout effacé : encore là au démarrage, la réinitialisation n'est pas finie. Ni moteur ni
+    interface (ConditionPathExists de leurs unités) ; le socle recommence au démarrage suivant."""
+    from . import socle_kstore
+    return socle_kstore.actif() and os.path.lexists(os.path.join(socle_kstore.socle().CONF, 'reinit.json'))
+
+
 def appliquer(choix: str) -> None:
     """Au démarrage, avant le réseau et le moteur. Rejouable : une coupure au milieu est reprise au démarrage suivant."""
     from . import appbackup as kb
@@ -82,7 +76,7 @@ def appliquer(choix: str) -> None:
         except Exception as e:  # noqa: BLE001 - base abîmée : la réinitialisation sert justement à repartir
             print(f'journal d\'audit non conservé : {type(e).__name__}', file=sys.stderr)
         for d in dossiers():
-            _vider(d)
+            vider(d, [*GARDES, os.path.join(d, '.socle-init')])      # jamais un volume monté dessous
     _contenu_initial(dossiers())
     os.makedirs(os.path.dirname(MARQUE), mode=0o700, exist_ok=True)
     with open(MARQUE, 'w', encoding='ascii') as f:

@@ -67,6 +67,7 @@ EMISE, RECUE = 'réplication en cours vers une autre machine', 'réplication en 
 ASSISTANT = 'remplacement ou ajout de disque en cours'
 A_CONFIRMER = ' : un redémarrage l\'interromprait (à confirmer)'
 IMPOSSIBLE = 'contrôle impossible : '
+ATTENDRE = ' : attendre la fin, ni extinction ni redémarrage avant (travail figé : redémarrer depuis la console)'
 API = {'envoi': 'envoi d\'un fichier en cours', 'tache': 'tâche de l\'interface en cours', 'requete': 'réglage en cours d\'application'}
 
 # opérations du moteur nommées pour l'administrateur ; les autres : OPERATION
@@ -87,6 +88,7 @@ ANGLAIS = {REFUS: 'an update is being put into service: try again in a few minut
            NOMS['recycle.purge']: 'recycle bin purge in progress', NOMS['appbackup.run']: 'application backup in progress',
            NOMS['updates.upgrade']: 'package update in progress', NOMS['updates.refresh']: 'update check in progress',
            NOMS['apply']: 'storage change in progress', A_CONFIRMER: ': a restart would interrupt it (to be confirmed)',
+           ATTENDRE: ': wait for it to finish, no shutdown or restart before (stuck task: restart from the console)',
            IMPOSSIBLE: 'check impossible: ', 'délai dépassé': 'timed out', ' : pas fini après ': ': not finished after ',
            ' s, réessayer plus tard': ' s, try again later'}
 
@@ -584,6 +586,45 @@ def interrompus(delai: float = 20) -> list[str]:
     t.start()
     t.join(delai)
     return (list(vu[0]) if vu else [IMPOSSIBLE + 'délai dépassé']) + ([BASCULE] if en_pause() else [])
+
+
+RESTAURATION_LANCEE = 60                # secondes entre le dépôt du fichier à restaurer et le départ de son unité
+
+
+def _restaure() -> bool:
+    """Restauration lancée ou sur le point de l'être. Fichier laissé par une restauration interrompue : ne compte plus."""
+    from .agent import appbackup
+    if any(_etat_service(f'kstore-appbackup-restore.{u}') not in ('inactive', 'failed') for u in ('service', 'timer')):
+        return True
+    with contextlib.suppress(OSError):
+        return -RESTAURATION_LANCEE < time.time() - os.lstat(appbackup.STAGE).st_mtime < RESTAURATION_LANCEE
+    return False
+
+
+def _image_libre() -> bool:
+    """Verrou des images du socle, rendu à la mort du processus : écriture ou mise en service lancée d'ailleurs, le shell de root."""
+    from . import socle_kstore
+    if not socle_kstore.actif():
+        return True
+    try:
+        with socle_kstore.socle()._verrou_maj(attendre=False) as libre:
+            return bool(libre)
+    except Exception as e:  # noqa: BLE001 - illisible : l'arrêt reste possible
+        journal(f'verrou des images illisible : {type(e).__name__} : {e}', 'warning')
+        return True
+
+
+def intouchables(verrou: bool = False) -> list[str]:
+    """Ce que ni extinction ni redémarrage n'interrompt, même forcés (même règle que ksocle.appliance.voie.intouchables).
+    `verrou` : essaie aussi celui des images, au moment d'agir seulement."""
+    ici = ([RESTAURATION] if _restaure() else []) + ([BASCULE] if (en_pause() or {}).get('voie') in VOIES else []) \
+        + ([MAJ] if _etat_service('kstore-socle-maj.service') not in ('inactive', 'failed') else [])
+    return ici or ([MAJ] if verrou and not _image_libre() else [])
+
+
+def exiger_interruptible() -> None:
+    if ici := intouchables(verrou=True):
+        raise PlanError(", ".join(ici) + ATTENDRE)
 
 
 def a_confirmer(ici: list[str]) -> str:

@@ -160,10 +160,13 @@ def valider(cfg: dict) -> dict:
             'retention': ret, 'local_keep': loc, 'destinations': dests}
 
 
-def config() -> dict:
+def config(strict: bool = False) -> dict:
+    """Réglages ; illisibles : ceux par défaut, ou l'erreur avec `strict`."""
     try:
         return valider(json.loads(read(CONF, '') or 'null') or DEFAUT)
     except (ValueError, PlanError):
+        if strict:
+            raise
         return dict(DEFAUT)
 
 
@@ -1413,7 +1416,7 @@ def appliquer_restauration() -> dict:
                 # la prise de rsyslog avec lui : laissée ouverte, elle le relance puis tombe en échec
                 _systemctl('stop', *(('syslog.socket', u) if u == 'rsyslog.service' else (u,)))
         run(['exportfs', '-ra'], check=False, quiet=True)
-        try:                                     # bannière de la console : comptes restaurés, plus de code d'enrôlement
+        try:                                     # bannière de la console : comptes restaurés, plus de code de premier accès
             from .. import cli
             cli.banniere()
         except Exception as e:

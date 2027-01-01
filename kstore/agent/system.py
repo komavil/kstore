@@ -337,7 +337,7 @@ def _sudo_complet() -> bool:
 def console_account(password: str | None) -> dict:
     """Compte admin créé par l'assistant web ou changé de mot de passe : le compte console, s'il existe, prend le même mot de passe
     (secours : console, puis sudo kstore-ctl reset-admin). Dans tous les cas la bannière de la console est réécrite
-    (plus de code d'enrôlement une fois le compte créé) et agetty la relit."""
+    (plus de code de premier accès une fois le compte créé) et agetty la relit."""
     import pwd
 
     from .. import socle_kstore

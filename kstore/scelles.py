@@ -106,6 +106,12 @@ def sceller_restauration() -> str | None:
         return f'{type(e).__name__}: {e}'
 
 
+def raison(p) -> str:
+    """Dernière ligne dite par la commande, le reste au journal."""
+    from .appliance import moteur
+    return moteur.raison(p)
+
+
 def en_compte(*argv: str, delai: int = 120) -> subprocess.CompletedProcess:
     """`administration.console(…)` sous le compte du service, sans privilège, environnement vidé : root n'écrit ni ne lit
     lui-même un secret du dossier d'état, où le service peut avoir posé un lien. Appelé par un autre compte que root
@@ -128,12 +134,12 @@ def etat_console() -> dict:
     """{comptes, attente, code} pour la bannière de la console ; code : seulement tant qu'aucun administrateur n'existe."""
     p = en_compte('etat')
     if p.returncode != 0:
-        raise RuntimeError((p.stderr or '').strip()[-300:] or f'état des comptes illisible (code {p.returncode})')
+        raise RuntimeError(f'état des comptes illisible : {raison(p)}')
     return json.loads(p.stdout.strip().split('\n')[-1])
 
 
 def sceller_console(reinitialise: bool) -> bool:
-    """Après reset-admin ou un nouveau code d'enrôlement : ce que le geste change entre dans la copie, sinon il serait annulé
+    """Après reset-admin ou un nouveau code de premier accès : ce que le geste change entre dans la copie, sinon il serait annulé
     au démarrage suivant."""
     if not actif():
         return True
@@ -143,7 +149,7 @@ def sceller_console(reinitialise: bool) -> bool:
     try:
         p = en_compte('acces-lire')
         if p.returncode != 0:
-            raise RuntimeError((p.stderr or '').strip()[-300:] or f'acces-lire : {p.returncode}')
+            raise RuntimeError(f'acces-lire : {raison(p)}')
         copie = p.stdout.strip().split('\n')[-1].encode('utf-8', 'surrogateescape')
         sceau.geste_console(socle_kstore.socle(), copie, reinitialise,
                             lambda b: convertir_copie(b, administration.convertir, sceau.lire_document(copie)), alerter)

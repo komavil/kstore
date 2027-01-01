@@ -141,7 +141,7 @@
   };
 
   /* ================================================================== assistant de premier démarrage : étapes de kstore */
-  /* zone : contenu de l'étape ; session : ouverte par le code d'enrôlement ; suite() : étape suivante ; erreur(ex, zone d'erreur) */
+  /* zone : contenu de l'étape ; session : ouverte par le code de premier accès ; suite() : étape suivante ; erreur(ex, zone d'erreur) */
   async function etapeMachine(zone, { session, suite, erreur }) {
     const err = h('div', { class: 'form-erreur', role: 'alert' });
     zone.className = 'kst'; zone.append(K.loading());
@@ -197,6 +197,6 @@
     zone.className = 'kst';
     zone.append(h('p', { class: 'wiz-lead' }, 'Cette machine reprend exactement l\'état d\'une autre (ou d\'elle-même avant réinstallation) : comptes de l\'interface, double authentification, secrets, certificats, réglages, partages, planifications. Les données des volumes ne sont pas dans le fichier.'),
       K.appbackupRestore({ setup: session }),
-      h('div', { class: 'btn-row' }, K.btn('Revenir à l\'enrôlement', retour, 'btn-ghost', {}, 'chevron-left')));
+      h('div', { class: 'btn-row' }, K.btn('Revenir au premier démarrage', retour, 'btn-ghost', {}, 'chevron-left')));
   };
 })();

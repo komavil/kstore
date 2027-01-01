@@ -4,6 +4,8 @@ Description=kstore — passerelle S3 (kstore-s3gw, utilisateur kstore-s3 sans pr
 After=network-online.target local-fs.target zfs-mount.service
 Wants=network-online.target
 ConditionPathExists=/etc/kstore/s3/config.json
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=simple

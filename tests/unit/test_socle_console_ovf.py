@@ -101,7 +101,7 @@ def test_ovf_neutre_types_et_qualificatifs(ovf_175):
     a = lambda k, n: p[k].get(f'{{{OVF_NS}}}{n}')   # noqa: E731
     assert a('kstore.admin_totp', 'type') == 'boolean' and a('kstore.admin_totp', 'value') == 'false'
     assert a('kstore.admin_password', 'password') == 'true' and a('kstore.admin_password', 'type') == 'string'
-    assert a('kstore.admin_password', 'qualifiers') == 'MaxLen(200)'      # vide admis : code d'enrôlement
+    assert a('kstore.admin_password', 'qualifiers') == 'MaxLen(200)'      # vide admis : code de premier accès
     assert a('kstore.passphrase', 'password') == 'true'
     assert a('kstore.admin_user', 'value') == 'kstore-admin'
     assert a('kstore.hostname', 'qualifiers') == 'MaxLen(15)'             # écart gardé : nom NetBIOS
@@ -286,17 +286,10 @@ def test_empreinte_du_certificat(tmp_path):
     assert cli.empreinte_cert(str(tmp_path / 'vide.pem')) is None
 
 
-def test_banniere_avec_empreinte():
-    t = cli.issue_texte(['198.51.100.20'], None, None, ['kstore-admin'], 'AA:BB:CC')
-    lignes = t.splitlines()
-    i = lignes.index('    https://198.51.100.20/')
-    assert lignes[i + 1] == 'Empreinte du certificat / certificate fingerprint : AA:BB:CC'
-    assert 'Empreinte' not in cli.issue_texte(['198.51.100.20'], 'AAAA-BBBB-CCCC-DDDD')
-
-
 def test_issue_ecrit_et_recharge_agetty(tmp_path, monkeypatch):
     f, attendu = _certificat(tmp_path)
     monkeypatch.setattr(cli, 'ISSUE', str(tmp_path / 'issue.d' / 'kstore.issue'))
+    monkeypatch.setattr(cli, 'ACCUEIL', str(tmp_path / 'issue.d' / 'accueil.json'))
     monkeypatch.setattr(cli, 'TLS_CERT', f)
     appels = []
 
@@ -306,8 +299,8 @@ def test_issue_ecrit_et_recharge_agetty(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.subprocess, 'run', run)
     cli._issue({'comptes': ['kstore-admin'], 'attente': None, 'code': None})
     t = (tmp_path / 'issue.d' / 'kstore.issue').read_text(encoding='utf-8')
-    assert f'Empreinte du certificat / certificate fingerprint : {attendu}' in t
-    assert 'Compte administrateur / Administrator account : kstore-admin' in t and 'Enrolment code' not in t
+    assert 'https://198.51.100.20/' in t and 'fe80' not in t and f'Certificat (SHA-256) / Certificate (SHA-256) : {attendu}' in t
+    assert 'Compte / Account : kstore-admin' in t and 'First access code' not in t
     assert ['agetty', '--reload'] in appels
 
 

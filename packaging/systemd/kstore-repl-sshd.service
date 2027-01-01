@@ -2,6 +2,8 @@
 Description=kstore — réception des réplications (SSH dédié, compte kstore-repl à commande forcée)
 After=network.target
 ConditionPathExists=/etc/kstore/repl/sshd_config
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=notify

@@ -15,6 +15,7 @@ from ksocle.appliance import declarer
 from . import socle_kstore as sk
 
 SANS_DESTINATION = 69                      # code du socle : aucune destination réglée
+REGLAGES_ILLISIBLES = 65                   # code du socle : réglages de la sauvegarde illisibles
 KCONF_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.kconf')
 
 
@@ -114,7 +115,11 @@ def destination(a: list[str]) -> int:
     if nom is not None and not KCONF_RE.fullmatch(nom):
         print('nom de fichier refusé', file=sys.stderr)
         return 2
-    voulues = [d for d in ab.config()['destinations'] if d['enabled']]
+    try:
+        voulues = [d for d in ab.config(strict=True)['destinations'] if d['enabled']]
+    except (OSError, ValueError, ab.PlanError) as e:
+        print(f'réglages de la sauvegarde illisibles : {_raison(e)}', file=sys.stderr)
+        return REGLAGES_ILLISIBLES
     if not voulues:
         print('aucune destination de sauvegarde réglée', file=sys.stderr)
         return SANS_DESTINATION

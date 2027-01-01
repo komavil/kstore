@@ -151,10 +151,10 @@ def admin_ovf(v: dict, console: bool = True) -> dict | None:
     user = v.get('admin_user') or 'kstore-admin'
     if not re.fullmatch(cf.ADMIN, user):
         return {'section': 'admin', 'ok': False,
-                'detail': f'identifiant {user} refusé (minuscules, 3 à 32 caractères) : code d\'enrôlement en console'}
+                'detail': f'identifiant {user} refusé (minuscules, 3 à 32 caractères) : code de premier accès en console'}
     if not empreinte and len(pw) < 12:
         return {'section': 'admin', 'ok': False,
-                'detail': 'mot de passe de moins de 12 caractères : compte non créé, code d\'enrôlement en console'}
+                'detail': 'mot de passe de moins de 12 caractères : compte non créé, code de premier accès en console'}
     out = []
     if not vrai(v.get('admin_totp')):
         from ksocle.admin.acces import hacher

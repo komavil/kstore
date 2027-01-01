@@ -9,6 +9,7 @@ import subprocess
 import pytest
 from fastapi import HTTPException
 
+from kstore import voie
 from kstore.agent import server
 from kstore.agent.plan import PlanError
 from kstore.api import socle as socle_api
@@ -122,6 +123,7 @@ def test_moteur_exige_l_image(monkeypatch):
             appels.append((v, couche))
             return {}
     monkeypatch.setattr(server, '_sk', lambda: Sk)
+    monkeypatch.setattr(voie, '_etat_service', lambda u: 'inactive')
     for c in (None, '', 'noyau', 3):
         with pytest.raises(PlanError):
             server.OPS['socle.basculer'][1]({'version': '1.9.13', 'couche': c})

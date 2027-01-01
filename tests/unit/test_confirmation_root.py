@@ -15,7 +15,7 @@ import time
 import pytest
 from outils_admin import MDP, FournisseurOIDC, Script, adm, code, compte, connecte, entete
 
-from kstore import administration, cli
+from kstore import administration, cli, voie
 from kstore.agent import confirmation, server
 from kstore.api import agent as agent_api
 
@@ -91,6 +91,7 @@ def test_socle_ligne_de_commande_root_et_secours(socle_mod):
 
 # ============================================================================== moteur root de kstore
 def test_moteur_transmet_la_confirmation(monkeypatch, socle_mod):
+    monkeypatch.setattr(voie, '_etat_service', lambda u: 'inactive')        # Popen est doublé partout par socle_mod
     monkeypatch.setattr(server, '_sk', lambda: socle_mod)
     for op, args in (('socle.basculer', {'version': '1.9.5', 'couche': 'socle'}), ('socle.acces_ouvrir', {'duree': '1h'}), ('socle.root_mot_de_passe', {'nouveau': 'un-mot-de-passe-long'}),
                      ('socle.reinstaller', {'disk': 'sdb'})):

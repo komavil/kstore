@@ -374,7 +374,7 @@ def restaurer(request: Request, body: dict = Body(...), u: User = Depends(need('
 # ============================================================================================== premier démarrage
 def _setup_ok(session: str, avant: bool = True):
     """Restauration depuis l'assistant : seulement tant qu'aucun compte administrateur n'existe, avec la session ouverte par
-    le code d'enrôlement (gardée ouverte pendant le transfert d'un gros fichier). `avant` faux : étape « sauvegarde », le
+    le code de premier accès (gardée ouverte pendant le transfert d'un gros fichier). `avant` faux : étape « sauvegarde », le
     compte vient d'être créé dans cette session."""
     a = administration.courant.acces
     if avant and not a.besoin_enrolement():

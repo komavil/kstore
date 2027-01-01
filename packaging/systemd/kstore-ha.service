@@ -7,6 +7,8 @@ Wants=network-online.target kstore-agent.service
 PartOf=kstore-agent.service
 StartLimitIntervalSec=0
 ConditionPathExists=/etc/kstore/ha.json
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=simple

@@ -7,7 +7,7 @@ documentation RFC 5737 : 192.0.2.x, 198.51.100.x, 203.0.113.x). Les opérations 
 Compte local de démonstration : « admin », mot de passe « demonstration-12 ».
 
 Usage : ~/.local/kstore-tools/venv/bin/python tools/demo/demo.py <dossier> [port=19100]
-        KSTORE_DEMO_ENROLEMENT=1 : aucun compte admin, code d'enrôlement écrit dans <dossier>/code (assistant de premier
+        KSTORE_DEMO_ENROLEMENT=1 : aucun compte admin, code de premier accès écrit dans <dossier>/code (assistant de premier
         démarrage) ; KSTORE_DEMO_OIDC=1 : connexion par un fournisseur OIDC proposée
 puis http://127.0.0.1:<port>/ ; captures : tools/captures-administration.py.
 """
@@ -343,7 +343,7 @@ app = main.app
 adm = app.state.administration
 now = int(time.time())
 if os.environ.get('KSTORE_DEMO_ENROLEMENT') == '1':
-    # premier démarrage : aucun compte, code d'enrôlement écrit dans <dossier>/code
+    # premier démarrage : aucun compte, code de premier accès écrit dans <dossier>/code
     with open(os.path.join(DOSSIER, 'code'), 'w') as f:
         f.write(adm.acces.code_enrolement())
 elif not db.latest_revision('applied'):

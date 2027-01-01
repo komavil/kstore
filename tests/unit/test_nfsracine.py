@@ -95,7 +95,7 @@ def test_unites_avant_nfs_et_sans_effet_hors_appliance():
 
 def test_volume_monte_ensuite_visible_sous_la_racine(tmp_path):
     """Vrais montages dans un espace de noms sans droits : volume monté puis démonté après la préparation."""
-    if not shutil.which('unshare') or subprocess.run(['unshare', '-Urm', 'true'], capture_output=True).returncode:
+    if not shutil.which('unshare') or subprocess.run(['unshare', '-Urm', 'true'], capture_output=True, timeout=20).returncode:
         pytest.skip('espaces de noms utilisateur indisponibles')
     srv, rac = tmp_path / 'srv', tmp_path / 'run'
     prog = f'''

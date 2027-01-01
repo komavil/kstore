@@ -157,6 +157,7 @@ def test_plus_aucun_redemarrage_direct_sur_l_appliance(monkeypatch):
     """Un « systemctl reboot » peut devenir un kexec ou un soft-reboot : jamais sur le système immuable. Bouton « Redémarrer » et mise à
     jour roulante du cluster (opération « reboot » du moteur) : redémarrage complet, comme avant."""
     vus = []
+    monkeypatch.setattr(v, '_etat_service', lambda u: 'inactive')
     monkeypatch.setattr(system, 'run', lambda a, **k: vus.append(a))
     monkeypatch.setattr(sk, 'actif', lambda: True)
     server.OPS['reboot'][1]({})
@@ -1076,6 +1077,7 @@ PREUVE = {'machine': HOTE, 'secret': MDP}
 def page(enrolee, monkeypatch, tmp_path):  # noqa: F811
     m = enrolee
     monkeypatch.setattr(travaux, 'PAUSE', str(tmp_path / 'pause-api.json'))
+    monkeypatch.setattr(v, '_etat_service', lambda u: 'inactive')
     monkeypatch.setattr(v, '_actives', {})
     monkeypatch.setattr(v, 'RUN', str(tmp_path / 'run-kstore'))
     c = m.demarrer()
@@ -1136,6 +1138,78 @@ def test_page_redemarrage_complet_toujours_possible(page, monkeypatch):
     assert page.c.post(f'{U}/redemarrage', json=PREUVE).status_code == 409
     with server.MUT:
         assert page.c.post(f'{U}/redemarrage', json={**PREUVE, 'forcer': True}).status_code == 200
+
+
+@pytest.fixture
+def protege(ici, monkeypatch):
+    """Moteur de l'appliance, gestes du système notés."""
+    ici.gestes, ici.libre = [], True
+
+    @contextlib.contextmanager
+    def verrou(attendre=True):
+        assert attendre is False
+        yield ici.libre
+    monkeypatch.setattr(sk, 'actif', lambda: True)
+    monkeypatch.setattr(sk, 'socle', lambda: types.SimpleNamespace(_verrou_maj=verrou, journal=lambda *a: None, config_courante=lambda: {},
+                        redemarrage_complet=lambda c: ici.gestes.append('redemarrage_complet'), basculer=lambda *a: ici.gestes.append('basculer')))
+    monkeypatch.setattr(server, '_confirmation', lambda a: {})
+    monkeypatch.setattr(server.hacle, 'refuser_ouvert', lambda quoi: None)
+    monkeypatch.setattr(system, 'reboot', lambda: ici.gestes.append('reboot'))
+    monkeypatch.setattr(system, 'poweroff', lambda: ici.gestes.append('poweroff'))
+    return ici
+
+
+GESTES = {'socle.redemarrage_complet': {'forcer': True}, 'reboot': {}, 'poweroff': {}, 'socle.basculer': {'version': '0.0.1', 'couche': 'appli'}}
+
+
+@pytest.mark.parametrize('op', GESTES)
+def test_restauration_image_et_mise_en_service_jamais_interrompues(protege, op):
+    def refuse(quoi):
+        with pytest.raises(PlanError) as e:
+            server.OPS[op][1](dict(GESTES[op]))
+        assert str(e.value) == quoi + v.ATTENDRE and 'confirmer' not in str(e.value) and not protege.gestes
+        assert v.en_anglais(str(e.value)).endswith('(stuck task: restart from the console)')
+    for unite, quoi in (('kstore-appbackup-restore.service', v.RESTAURATION), ('kstore-appbackup-restore.timer', v.RESTAURATION),
+                        ('kstore-socle-maj.service', v.MAJ)):
+        protege.etats[unite] = 'activating'
+        refuse(quoi)
+        del protege.etats[unite]
+    Path(appbackup.STAGE).touch()                                       # déposé, unité pas encore lancée
+    refuse(v.RESTAURATION)
+    os.utime(appbackup.STAGE, (time.time() - 3600,) * 2)                # reste d'une restauration interrompue : ne bloque pas
+    v._poser('kexec', True)
+    refuse(v.BASCULE)
+    protege.t[0] += v.PAUSE_MAX + 1                                     # mise en service morte
+    protege.libre = False                                               # image écrite depuis le shell de root
+    refuse(v.MAJ)
+    assert v.intouchables() == []
+    protege.libre = True
+    server.OPS[op][1](dict(GESTES[op]))
+    assert protege.gestes == [op.removeprefix('socle.')]
+
+
+def test_noeud_passif_et_travaux_ordinaires_inchanges(protege):
+    """Ce qui ne fait qu'attendre se force toujours ; un nœud sans rien à protéger s'éteint comme avant."""
+    protege.cluster = 'nœud actif'
+    v._actives[1] = ('snapshot.run', time.monotonic())
+    for op in ('poweroff', 'reboot', 'socle.redemarrage_complet'):
+        server.OPS[op][1](dict(GESTES[op]))
+    with pytest.raises(PlanError, match='à confirmer'):
+        server.OPS['socle.redemarrage_complet'][1]({})
+    assert len(protege.gestes) == 3
+
+
+def test_verrou_des_images_illisible_n_empeche_rien(protege, monkeypatch):
+    monkeypatch.setattr(sk, 'socle', lambda: types.SimpleNamespace(_verrou_maj=lambda **k: 1 / 0, journal=lambda *a: None))
+    assert v.intouchables(verrou=True) == []
+
+
+def test_page_restauration_dite_sans_proposer_de_forcer(page, monkeypatch):
+    monkeypatch.setattr(v, '_restaure', lambda: True)
+    e = page.c.get(f'{U}/voie', headers={'X-Langue': 'en'}).json()
+    assert e['intouchables'] == ['restore in progress']
+    r = page.c.post(f'{U}/redemarrage', json={**PREUVE, 'forcer': True}, headers={'X-Langue': 'en'})
+    assert r.status_code == 409 and r.json()['detail'].startswith('restore in progress: wait for it to finish') and page.faits == []
 
 
 def test_page_reglages_toujours_confirmes(page):

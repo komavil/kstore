@@ -1,10 +1,10 @@
 """kstore-ctl : outil console root (premier démarrage, minuteries de snapshots, mise à jour de kstore, secours).
 
-  kstore-ctl firstboot                 secrets, certificat autosigné, code d'enrôlement affiché en console
+  kstore-ctl firstboot                 secrets, certificat autosigné, code de premier accès affiché en console
   kstore-ctl reseau-initial            avant systemd-networkd, tant qu'aucun réseau n'est enregistré : DHCP sur la seule
                                        carte de management (propriété OVF kstore.mgmt_nic, défaut carte 1)
-  kstore-ctl enroll-code               (ré)affiche / régénère le code d'enrôlement si aucun admin local n'existe
-  kstore-ctl reset-admin               supprime le compte admin local de secours (un nouvel enrôlement est proposé)
+  kstore-ctl enroll-code               (ré)affiche / régénère le code de premier accès si aucun admin local n'existe
+  kstore-ctl reset-admin               supprime le compte admin local de secours (l'assistant de premier démarrage est proposé)
   kstore-ctl snapshot-run <politique>  appelé par les minuteries kstore-snap-<politique>.timer
   kstore-ctl job-run <tâche>           appelé par les minuteries kstore-job-<tâche>.timer (vérification RAID, scrub, SMART)
   kstore-ctl repl-run <réplication>   appelé par les minuteries kstore-replication-<nom>.timer (transfert en root)
@@ -14,7 +14,7 @@
   kstore-ctl self-update <deb> <deb précédent>   installe, contrôle, et revient à la version précédente si échec
   kstore-ctl seal [--poweroff]         prépare un modèle (OVA) : retire secrets, certificat, base, état du moteur,
                                        clés SSH d'hôte et de connexion, identifiant machine ; tout est régénéré au
-                                       premier démarrage de chaque copie (nouveau code d'enrôlement)
+                                       premier démarrage de chaque copie (nouveau code de premier accès)
   kstore-ctl appbackup-run             appelé par kstore-appbackup.timer : sauvegarde de l'application (.kbak) vers les
                                        destinations (Administration › Sauvegarde de l'application)
   kstore-ctl appbackup-apply           restauration d'un .kbak contrôlé par l'interface (unité transitoire
@@ -56,6 +56,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 
 SOCK = '/run/kstore/agent.sock'
@@ -64,6 +65,7 @@ COUPURE_ENV = '/usr/lib/kstore/coupure.env'      # dans l'image ou le paquet, ja
 API_ENV = '/etc/kstore/api.env'
 TLS_CERT = '/etc/kstore/tls/cert.pem'
 ISSUE = '/etc/issue.d/kstore.issue'
+ACCUEIL = '/etc/issue.d/accueil.json'            # lu par la console du socle
 
 
 def call(op: str, args: dict | None = None, actor: str = 'kstore-ctl', timeout: int = 3600):
@@ -99,36 +101,18 @@ def _cmdline() -> list[str]:
         return []
 
 
-def issue_texte(ips: list[str], code: str | None, pending: str | None = None, comptes: list[str] | None = None,
-                empreinte: str | None = None) -> str:
-    """Bannière de la console (/etc/issue.d/kstore.issue), en français et en anglais (règle commune des appliances,
-    1.7.4) : adresse https, empreinte SHA-256 du certificat (1.7.5), compte admin, code d'enrôlement, procédure de
-    secours."""
-    adr = [f'    https://{ip}/' for ip in ips if ':' not in ip] or ['    (aucune adresse IPv4 / no IPv4 address)']
-    lines = ['', 'kstore — interface d\'administration / administration interface :'] + adr
-    if empreinte:
-        lines += [f'Empreinte du certificat / certificate fingerprint : {empreinte}']
-    if comptes and not pending:
-        lines += ['', f'Compte administrateur / Administrator account : {", ".join(comptes)}']
-    if pending:
-        lines += ['', f'Compte administrateur / Administrator account : {pending}',
-                  '  Première connexion : identifiant + mot de passe, puis double authentification (QR code).',
-                  '  First sign-in: username + password, then two-factor authentication (QR code).']
-    if code:
-        lines += ['', f'Code d\'enrôlement / Enrolment code : {code}',
-                  '  Saisir ce code dans l\'interface web pour créer le compte administrateur.',
-                  '  Enter this code in the web interface to create the administrator account.']
-    if os.path.exists('/run/socle') or 'boot=socle' in _cmdline():
-        # système immuable : menu de la console du socle, ouvert par root ; mot de passe root perdu : ISO de dépannage
-        lines += ['', 'Secours / Recovery : se connecter ici avec le compte root (menu de la console) ;',
-                  '                     mot de passe root perdu : démarrer depuis l\'ISO de dépannage.',
-                  '                     Sign in here with the root account (console menu);',
-                  '                     lost root password: start from the repair ISO.', '']
-    else:
-        lines += ['', 'Secours / Recovery : connexion en console avec le compte kstore-ops, puis',
-                  '                     sign in on the console with the kstore-ops account, then',
-                  '    sudo kstore-ctl reset-admin', '']
-    return '\n'.join(lines) + '\n'
+def accueil(etat: dict, empreinte: str | None = None) -> dict[str, list[list[str]]]:
+    """Lignes de l'accueil de la console, par langue : [libellé, valeur] (format commun, lu par le socle)."""
+    compte = etat['attente'] or ', '.join(etat['comptes'])
+    l = [('Compte', 'Account', compte), ('Code de premier accès', 'First access code', etat['code']),
+         ('Certificat (SHA-256)', 'Certificate (SHA-256)', empreinte)]
+    return {'fr': [[f, v] for f, _, v in l if v], 'en': [[e, v] for _, e, v in l if v]}
+
+
+def issue_texte(ips: list[str], lignes: dict) -> str:
+    """Même contenu pour agetty : images sans console du socle."""
+    adr = [f'https://{ip}/' for ip in ips if ':' not in ip]
+    return '\n'.join(['', 'kstore', *adr, *(f'{f} / {e} : {v}' for (f, v), (e, _) in zip(lignes['fr'], lignes['en'], strict=True)), '', ''])
 
 
 def empreinte_cert(chemin: str | None = None) -> str | None:
@@ -145,10 +129,15 @@ def empreinte_cert(chemin: str | None = None) -> str | None:
 
 
 def _issue(etat: dict):
+    """État de l'administration, ou lignes déjà prêtes (« fr », « en »)."""
     ips = subprocess.run(['hostname', '-I'], capture_output=True, text=True).stdout.split()
+    lignes = etat if 'fr' in etat else accueil(etat, empreinte_cert())
     os.makedirs(os.path.dirname(ISSUE), exist_ok=True)
-    with open(ISSUE, 'w', encoding='utf-8') as f:
-        f.write(issue_texte(ips, etat['code'], etat['attente'], etat['comptes'], empreinte_cert()))
+    for chemin, texte in ((ACCUEIL, json.dumps(lignes, ensure_ascii=False)), (ISSUE, issue_texte(ips, lignes))):
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(chemin), prefix='.kstore-')       # 0600 : il porte un code
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(texte)
+        os.replace(tmp, chemin)
     try:                                           # agetty relit /etc/issue.d sur les consoles déjà affichées
         subprocess.run(['agetty', '--reload'], check=False, capture_output=True)
     except OSError:
@@ -156,9 +145,12 @@ def _issue(etat: dict):
 
 
 def banniere() -> str | None:
-    """Bannière réécrite selon l'état courant : code d'enrôlement tant qu'aucun compte administrateur n'existe, compte dont
+    """Bannière réécrite selon l'état courant : code de premier accès tant qu'aucun compte administrateur n'existe, compte dont
     la double authentification reste à enregistrer, sinon comptes existants. Rend le code affiché, ou None."""
-    from . import scelles
+    from . import reinit, scelles
+    if reinit.en_attente():
+        _issue(REINIT_INACHEVEE)
+        return None
     e = scelles.etat_console()
     _issue(e)
     return e['code']
@@ -216,7 +208,19 @@ def _acces_au_demarrage(garde):
                                 ('Fichier d\'installation refusé', 'Installation file rejected'))
 
 
+REINIT_INACHEVEE = {'fr': [['Réinitialisation', 'INCOMPLÈTE, interface fermée'], ['À faire', 'redémarrer : elle recommence'],
+                           ['Si elle échoue encore', 'menu, Réinitialiser, données effacées']],
+                    'en': [['Reset', 'INCOMPLETE, interface closed'], ['To do', 'restart: it runs again'],
+                           ['If it fails again', 'menu, Reset, data erased']]}
+
+
 def firstboot():
+    from . import reinit
+    if reinit.en_attente():                      # anciens comptes peut-être encore là : aucun compte ni code affiché
+        print('kstore : réinitialisation incomplète : moteur et interface non démarrés, nouvel essai au prochain démarrage',
+              file=sys.stderr, flush=True)
+        _issue(REINIT_INACHEVEE)
+        return
     os.makedirs(f'{VAR}/secrets', exist_ok=True)
     # système immuable : identités propres à la machine créées au premier démarrage puis gardées sur le disque de
     # données par le socle (SOCLE_FICHIERS) — jamais celles de l'image, commune à toutes les machines
@@ -261,8 +265,6 @@ def firstboot():
     administration.fermer()
     firstconfig.rendre_au_service()
     _issue(etat)
-    if code:
-        print(f'kstore : code d\'enrôlement {code}', flush=True)
 
 
 def self_update(new: str, prev: str):
@@ -385,7 +387,7 @@ def seal(poweroff: bool):
 
 
 def reset_admin() -> int:
-    """Administrateurs locaux et leur double authentification effacés, sessions fermées, nouveau code d'enrôlement. Code de
+    """Administrateurs locaux et leur double authentification effacés, sessions fermées, nouveau code de premier accès. Code de
     retour non nul si le geste n'est pas fait, ou pas gardé (copie scellée non écrite)."""
     # interface arrêtée pendant le geste : une demande en cours remettrait un administrateur retiré ; relancée quoi qu'il arrive
     marche = subprocess.run(['systemctl', 'is-active', '--quiet', 'kstore-api.service'], check=False).returncode == 0
@@ -405,7 +407,7 @@ def _reset_admin(marche: bool) -> int:
     try:
         p = scelles.en_compte('reset-admin')
         if p.returncode != 0:
-            print(p.stderr.strip()[-2000:] or f'échec (code {p.returncode})', file=sys.stderr)
+            print(f'échec : {scelles.raison(p)}', file=sys.stderr)
             return 1
         code = p.stdout.strip().split('\n')[-1]
         scelle = scelles.sceller_console(True)       # avant la relance de l'interface, qui compare la base à cette copie
@@ -413,13 +415,13 @@ def _reset_admin(marche: bool) -> int:
         if marche:
             subprocess.run(['systemctl', 'start', 'kstore-api.service'], check=False, capture_output=True)
     _issue({'comptes': [], 'attente': None, 'code': code})
-    print(f'comptes administrateurs locaux supprimés ; nouveau code d\'enrôlement : {code}\n'
-          f'local administrator accounts removed; new enrolment code: {code}')
+    print(f'comptes administrateurs locaux supprimés ; nouveau code de premier accès : {code}\n'
+          f'local administrator accounts removed; new first access code: {code}')
     return 0 if scelle else 1
 
 
 def enroll_code(nouveau: bool) -> int:
-    """Code d'enrôlement affiché (ou renouvelé) tant qu'aucun administrateur n'existe."""
+    """Code de premier accès affiché (ou renouvelé) tant qu'aucun administrateur n'existe."""
     from . import scelles
     scelle = True
     if nouveau and scelles.en_compte('enroll-code').returncode == 0:

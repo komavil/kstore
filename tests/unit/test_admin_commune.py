@@ -68,7 +68,7 @@ def test_assistant_sans_totp_compte_et_console(moteur):
     assert not etat() and essai().status_code == 200
     assert ('console.account', {'password': MDP}) in moteur          # compte console kstore-ops : même mot de passe
     assert adm().acces.lire_secret('enroll-code') == '' and etat() == ('off', None)
-    # session ouverte à la fin de l'assistant, une seule fois ; le code d'enrôlement ne resservira pas
+    # session ouverte à la fin de l'assistant, une seule fois ; le code de premier accès ne resservira pas
     assert c.post('/api/v1/setup/finish', json={'session': s}).status_code == 200
     me = c.get('/api/v1/me').json()
     assert me['name'] == me['utilisateur'] == 'kstore-admin' and me['totp'] is False and me['method'] == 'local'
@@ -81,7 +81,7 @@ def test_assistant_avec_totp_qr_au_bon_identifiant(moteur):
     s, r = nouveau(c, username='adm-stockage')
     r = r.json()
     assert r['qr_svg'].startswith('<svg') and 'adm-stockage' in r['otpauth'] and r['otpauth'].startswith('otpauth://totp/')
-    assert etat('adm-stockage') == ('pending', None)                 # rien ne s'ouvre avant le code
+    assert etat('adm-stockage') == ('choix', None)                   # rien ne s'ouvre avant le code
     assert c.post('/api/v1/setup/finish', json={'session': s}).json()['key'] == 'auth.totp_requis'
     r2 = c.post('/api/v1/setup/totp', json={'session': s, 'code': '000000'})
     assert r2.status_code == 401 and r2.json()['key'] == 'auth.totp_faux'
@@ -406,3 +406,13 @@ def test_assistant_etapes_de_kstore():
     assert 'K.etapesInstallation' in js and 'K.restaurerInstallation' in js
     assert "id: 'machine'" in js and "id: 'sauvegarde'" in js and "id: 'backup'" not in js
     assert 'Garder ces valeurs' in js
+
+
+def test_banniere_compte_qui_n_a_pas_fini_l_assistant():
+    """Assistant quitté avant le choix de la double authentification : annoncé comme un compte à finir, comme celui du fichier."""
+    from kstore import administration
+    for e in ('choix', 'pending'):
+        compte(nom='adm-stockage', etat=e)
+        assert administration.en_attente(adm().stock) == 'adm-stockage'
+    compte(nom='adm-stockage', etat='off')
+    assert administration.en_attente(adm().stock) is None

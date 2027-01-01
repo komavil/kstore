@@ -60,7 +60,7 @@ SAIN_ATTENTE = 600              # s : délai pour atteindre l'état sain au dém
 # volatils ni la base des paquets (qui appartient à l'image système, remplacée à chaque mise à jour).
 INCLUS = ('etc', 'var/lib', 'root', 'home')
 EXCLUS = (
-    'etc/issue.d/kstore.issue',          # réécrit à chaque démarrage (adresse IP, code d'enrôlement)
+    'etc/issue.d/kstore.issue',          # réécrit à chaque démarrage (adresse IP, code de premier accès)
     'etc/.pwd.lock', 'etc/ld.so.cache',
     'var/lib/apt', 'var/lib/dpkg', 'var/lib/dkms', 'var/lib/ucf', 'var/lib/initramfs-tools',
     'var/lib/systemd',                   # random-seed, horodatages des minuteries, catalogue

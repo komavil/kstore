@@ -4,6 +4,8 @@ After=local-fs.target lvm2-monitor.service systemd-udev-settle.service
 # système immuable : arrêté avant la dernière lecture des réglages, qui n'ont alors plus rien à changer
 After=socle-config-arret.service
 Wants=lvm2-monitor.service
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=notify

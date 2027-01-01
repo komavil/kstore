@@ -327,7 +327,7 @@ def appliance(chaine, monkeypatch, tmp_path):
             SocleErreur=SocleErreur, RUN=str(r / 'run'), LIB=str(r / 'lib'), ESP=str(r / 'esp'), app_conf=dict, _cmp=lambda a, b: (m.num(a) > m.num(b)) - (m.num(a) < m.num(b)),
             run=lambda c, check=True, **k: subprocess.run(c, check=check, capture_output=True, text=True), _recopier=lambda f, o, *a: shutil.copyfileobj(f, o),
             lire=lambda p, d=None: Path(p).read_text() if os.path.isfile(p) else d, os_release=lambda: {'IMAGE_VERSION': SOCLE},
-            etat_initramfs=lambda: {'produit': APP, 'appli_version': '0.9.0'})
+            effacer_dossier=lambda d: shutil.rmtree(d, ignore_errors=True), etat_initramfs=lambda: {'produit': APP, 'appli_version': '0.9.0'})
         monkeypatch.setattr(m, 'socle_info', lambda: {'version': SOCLE, 'niveau': '1', 'noyau': f'6.12.0-{arch}', 'arch': ARCHS[arch][0]})
         return m, r
     return faire

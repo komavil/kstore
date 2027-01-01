@@ -3,6 +3,8 @@ Description=kstore — témoin (3e voix) des clusters haute disponibilité actif
 After=kstore-agent.service network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/kstore/witness.json
+# réinitialisation pas finie : jamais en service avec les anciens comptes
+ConditionPathExists=!/run/socle/conf/reinit.json
 
 [Service]
 Type=simple
