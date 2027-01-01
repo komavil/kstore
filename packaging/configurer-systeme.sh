@@ -41,8 +41,9 @@ printf '[Unit]\nConditionPathExists=/etc/rsyslog.d/60-kstore-distant.conf\n' > /
 install -d -m 0755 /etc/systemd/system/syslog.socket.d
 printf '[Unit]\nConditionPathExists=/etc/rsyslog.d/60-kstore-distant.conf\n' > /etc/systemd/system/syslog.socket.d/kstore.conf
 install -d -o kstore-repl -g kstore-repl -m 0755 /var/lib/kstore-repl
-# aucun exécutable setuid ou setgid ajouté au socle : montages NFS faits par le moteur root ; ni ssh-keysign ni ssh-agent
-find /usr/sbin/mount.nfs /usr/lib/openssh/ssh-keysign /usr/bin/ssh-agent -perm /6000 -exec chmod u-s,g-s {} +
+# aucun exécutable setuid ou setgid ajouté au socle : montages NFS faits par le moteur root. OpenSSH est au socle : y toucher
+# ferait refuser la couche (garde_fou_couche.py)
+find /usr/sbin/mount.nfs -perm /6000 -exec chmod u-s,g-s {} +
 visudo -cf /etc/sudoers.d/kstore-repl
 # identité propre à chaque machine : créée au premier démarrage, gardée sur le disque de données (SOCLE_FICHIERS)
 rm -f /etc/hostid /etc/iscsi/initiatorname.iscsi /etc/nvme/hostnqn /etc/nvme/hostid /etc/krb5.keytab /etc/ssh/ssh_host_*
