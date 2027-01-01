@@ -26,9 +26,9 @@ SEULES = [x for x in os.environ.get('KSTORE_CAPTURES', '').split(',') if x]
 CAPTURES = [
     ('dashboard-en-dark', 'dashboard', 'en', 'dark', 1100, None),
     ('dashboard-fr-light', 'dashboard', 'fr', 'light', 1100, None),
-    ('disks-en-light', 'disks', 'en', 'light', 1000, None),
+    ('disks-en-dark', 'disks', 'en', 'dark', 1000, None),
     ('volumes-en-dark', 'volumes', 'en', 'dark', 1000, None),
-    ('shares-en-light', 'shares', 'en', 'light', 900, None),
+    ('shares-en-dark', 'shares', 'en', 'dark', 900, None),
     ('block-fr-dark', 'block', 'fr', 'dark', 720, None),
     ('snapshots-en-dark', 'snapshots', 'en', 'dark', 1000, None),
     ('network-en-light', 'network', 'en', 'light', 1000, None),

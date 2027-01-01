@@ -38,8 +38,8 @@ UEFI required, Secure Boot off. After installation, the screen shows the address
 
 | | |
 |---|---|
-| ![Disks](docs/screenshots/disks-en-light.png) | ![Volumes](docs/screenshots/volumes-en-dark.png) |
-| ![Shares](docs/screenshots/shares-en-light.png) | ![High availability](docs/screenshots/ha-aa-en-light.png) |
+| ![Disks](docs/screenshots/disks-en-dark.png) | ![Volumes](docs/screenshots/volumes-en-dark.png) |
+| ![Shares](docs/screenshots/shares-en-dark.png) | ![High availability](docs/screenshots/ha-aa-en-dark.png) |
 
 ## Documentation
 
