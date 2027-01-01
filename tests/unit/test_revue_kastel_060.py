@@ -424,7 +424,9 @@ def test_base_sqlite_controlee(tmp_path):
     assert not kb.sqlite_valide(b'SQLite format 3\x00' + b'\xff' * 4000)
 
 
-def test_sums_source_locale_refuse_les_liens(socle_mod, tmp_path, monkeypatch):
+@pytest.mark.parametrize('prefixe', ['', 'arm64_'])                  # noms publiés en amd64 et en arm64
+def test_sums_source_locale_refuse_les_liens(socle_mod, tmp_path, monkeypatch, prefixe):
+    monkeypatch.setattr(socle_mod, '_nom_publie', lambda n: prefixe + n)
     """1.9.5 (revue du socle du plugin vCenter, 2026-12-27) : root copiait SHA256SUMS(.gpg) du dossier d'envoi (écrit
     par le service) avec shutil.copyfile, qui suit les liens : un lien vers un fichier de root (ou /dev/zero) était lu
     par root. Ouverture sans suivre de lien, fichier ordinaire et taille bornée exigés."""
@@ -435,15 +437,15 @@ def test_sums_source_locale_refuse_les_liens(socle_mod, tmp_path, monkeypatch):
     secret.write_text('clé de root')
     src = tmp_path / 'envoi'
     src.mkdir()
-    (src / 'SHA256SUMS').symlink_to(secret)
-    (src / 'SHA256SUMS.gpg').write_bytes(b'x')
+    (src / f'{prefixe}SHA256SUMS').symlink_to(secret)
+    (src / f'{prefixe}SHA256SUMS.gpg').write_bytes(b'x')
     with pytest.raises(socle_mod.SocleErreur, match='lien'):
         socle_mod._sums_source(str(src))
-    (src / 'SHA256SUMS').unlink()
-    os.mkfifo(src / 'SHA256SUMS')
+    (src / f'{prefixe}SHA256SUMS').unlink()
+    os.mkfifo(src / f'{prefixe}SHA256SUMS')
     with pytest.raises(socle_mod.SocleErreur, match='ordinaire'):
         socle_mod._sums_source(str(src))
-    (src / 'SHA256SUMS').unlink()
-    (src / 'SHA256SUMS').write_bytes(b'0' * ((4 << 20) + 2))
+    (src / f'{prefixe}SHA256SUMS').unlink()
+    (src / f'{prefixe}SHA256SUMS').write_bytes(b'0' * ((4 << 20) + 2))
     with pytest.raises(socle_mod.SocleErreur, match='trop grand'):
         socle_mod._sums_source(str(src))

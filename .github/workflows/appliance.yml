@@ -26,6 +26,11 @@ on:
         description: "Construction d'essai : socle construit ici, clés jetables, aucun secret, rien de publié"
         type: boolean
         default: true
+      arch:
+        description: "Architecture (arm64 : image USB pour Raspberry Pi, en essai seulement)"
+        type: choice
+        options: [amd64, arm64]
+        default: amd64
       socle:
         description: "Version du socle (x.y.z, 0.0.2 au moins) : publiée, ou numéro donné au socle de l'essai"
         required: true
@@ -46,7 +51,7 @@ env:
   DEPOT_SOCLE: ${{ github.repository_owner }}/socle-immuable-debian
 jobs:
   essais:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -78,9 +83,11 @@ jobs:
           persist-credentials: false
       - id: v
         env:
+          ARCH: ${{ inputs.arch }}
           SOCLE: ${{ inputs.socle }}
           PREC: ${{ inputs.socle_precedent }}
         run: |
+          [ "$ARCH" = amd64 ] || { echo "::error::arm64 : image USB pour Raspberry Pi, pas encore publiée par ce flux"; exit 1; }
           for v in "$SOCLE" ${PREC:+"$PREC"}; do
             [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version de socle x.y.z attendue"; exit 1; }
           done
@@ -268,7 +275,7 @@ jobs:
   construction_essai:
     if: ${{ inputs.essai }}
     needs: essais
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -285,11 +292,13 @@ jobs:
       - env:
           V: ${{ steps.v.outputs.version }}
           SOCLE: ${{ inputs.socle }}
+          ARCH: ${{ inputs.arch }}
+          FORMATS: ${{ inputs.arch == 'arm64' && 'usb' || 'iso,usb,ova' }}
         run: |
           # atelier de compilation de ZFS et images : /var/tmp, dossier de la machine et non la couche du conteneur
           sudo install -d -m 0755 /mnt/construction
           docker run --rm --privileged -v /dev:/dev -v /mnt/construction:/var/tmp -v "$PWD:/w" -w /w \
-            -e V -e SOCLE -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
+            -e V -e SOCLE -e ARCH -e FORMATS -e SUDO_USER=root -e SUDO_UID="$(id -u)" -e SUDO_GID="$(id -g)" debian:trixie bash -euc '
             apt-get update -qq
             apt-get install -y -qq --no-install-recommends mmdebstrap squashfs-tools zstd gnupg gpgv git curl ca-certificates kmod \
               debian-archive-keyring busybox fdisk dosfstools e2fsprogs xorriso mtools qemu-utils xz-utils openssl nftables systemd \
@@ -304,17 +313,17 @@ jobs:
             done
             signer() { gpg --homedir "$K/$1" --batch --yes --detach-sign --output "$3" "$2"; }
             S="/w/dist/socle-$SOCLE" A="/w/dist/appli-$V"
-            packaging/socle-immuable/construction/build-socle.sh "$SOCLE" --arch amd64 --cles "$K/publiques" --sans-signature --out "$S"
+            packaging/socle-immuable/construction/build-socle.sh "$SOCLE" --arch "$ARCH" --cles "$K/publiques" --sans-signature --out "$S"
             signer socle "$S/SHA256SUMS" "$S/SHA256SUMS.gpg"
             packaging/build-appli.sh image "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kstore"
             python3 packaging/socle-immuable/outils/paires.py ajouter --liste "$A/kstore.paires" --socle "$S" --appli "$A"
             signer kstore "$A/kstore.paires" "$A/kstore.paires.sig"
-            packaging/build-appli.sh livrables "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kstore" --formats iso,usb,ova'
+            packaging/build-appli.sh livrables "$V" --socle "$S" --cles-essai "$K/publiques" --signature "$K/kstore" --formats "$FORMATS"'
           df -h / /mnt
           ! find "dist/livrables-$V" -type f -size +2097151k | grep . || { echo "::error::fichier de 2 Gio ou plus"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: essai-kstore-${{ steps.v.outputs.version }}-amd64
+          name: essai-kstore-${{ steps.v.outputs.version }}-${{ inputs.arch }}
           path: dist/livrables-${{ steps.v.outputs.version }}
           retention-days: 7
           compression-level: 0

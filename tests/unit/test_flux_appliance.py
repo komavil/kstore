@@ -101,11 +101,21 @@ def test_version_publiee_jamais_refaite(jouer, tmp_path, code, ok):
     (tmp_path / 'kstore').mkdir()
     (tmp_path / 'kstore' / '__init__.py').write_text('__version__ = "1.9.1"\n')
     (tmp_path / 'CHANGELOG.md').write_text('## 1.9.1 — essai\n')
-    r = jouer(etape('construire', '__version__'), {'git': f'exit {code}\n'}, SOCLE='0.0.2', PREC='')
+    r = jouer(etape('construire', '__version__'), {'git': f'exit {code}\n'}, ARCH='amd64', SOCLE='0.0.2', PREC='')
     assert (r.returncode == 0) is ok, r.stderr
     assert ok == ((tmp_path / 'sortie').exists() and (tmp_path / 'sortie').read_text() == 'version=1.9.1\n')
     (tmp_path / 'CHANGELOG.md').write_text('## 1.9.13 — essai\n')                 # 1.9.1 n'est pas 1.9.13
-    assert jouer(etape('construire', '__version__'), {'git': 'exit 2\n'}, SOCLE='0.0.2', PREC='').returncode == 1
+    assert jouer(etape('construire', '__version__'), {'git': 'exit 2\n'}, ARCH='amd64', SOCLE='0.0.2', PREC='').returncode == 1
+
+
+def test_publication_arm64_refusee(jouer, tmp_path):
+    """arm64 (Raspberry Pi) : en essai seulement, tant que sa publication n'est pas écrite ; le reste de l'étape est valide."""
+    (tmp_path / 'kstore').mkdir()
+    (tmp_path / 'kstore' / '__init__.py').write_text('__version__ = "1.9.1"\n')
+    (tmp_path / 'CHANGELOG.md').write_text('## 1.9.1 — essai\n')
+    for arch, code in (('amd64', 0), ('arm64', 1)):
+        r = jouer(etape('construire', '__version__'), {'git': 'exit 2\n'}, ARCH=arch, SOCLE='0.0.2', PREC='')
+        assert r.returncode == code and (code == 0 or 'arm64' in r.stdout), r.stdout + r.stderr
 
 
 @pytest.mark.parametrize('releases, attendu', [({'v1.9.14': 2, 'v1.9.13': 1}, 2), ({'v1.9.13': 1, 'v1.9.14': 10}, 10), ({}, 0)])
@@ -143,7 +153,10 @@ def test_construction_d_essai_separee_et_sans_secret():
     assert ENTREES['essai']['default'] is True
     assert t['if'] == '${{ inputs.essai }}' and Y['jobs']['construire']['if'] == '${{ !inputs.essai }}'
     assert 'secrets.' not in str(t) and 'github.token' not in str(t) and 'gh release' not in str(t)
-    assert '--arch amd64' in str(t) and '--cles-essai' in str(t)
+    assert '--arch "$ARCH"' in str(t) and '--cles-essai' in str(t)
+    assert ENTREES['arch']['options'] == ['amd64', 'arm64'] and ENTREES['arch']['default'] == 'amd64'
+    envs = [e['env'] for e in t['steps'] if 'FORMATS' in (e.get('env') or {})]
+    assert envs[0]['ARCH'] == '${{ inputs.arch }}' and envs[0]['FORMATS'] == "${{ inputs.arch == 'arm64' && 'usb' || 'iso,usb,ova' }}"
     for n in ('construire', 'signer', 'assembler', 'brouillon'):
         assert '--cles-essai' not in str(Y['jobs'][n]) and 'construction_essai' not in str(Y['jobs'][n].get('needs', '')), n
         if n != 'construire':

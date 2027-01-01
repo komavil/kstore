@@ -24,7 +24,7 @@
 #       livrables assemblés à partir des deux images signées, sans rien reconstruire → dist/livrables-<v>/ :
 #         kstore-<v>.ova                      VM EFI : disque système 8 Gio + disque de données 8 Gio, propriétés OVF
 #         kstore-<v>-amd64.iso                installation EFI en console (disque système, disque de données)
-#         kstore-<v>-usb-amd64.img.xz         appliance complète sur clé USB (12 Gio)
+#         kstore-<v>-usb-amd64.img.xz         appliance complète sur clé USB (12 Gio) ; -arm64 : Raspberry Pi
 #         kstore-<v>-systeme.img.xz, kstore-<v>-donnees.img.xz   disques bruts (Proxmox VE, KVM, XCP-ng ; Hyper-V après conversion)
 #         un .sha256 par fichier, SHA256SUMS(.gpg)
 # Entre les deux : paire (socle, appli) ajoutée à dist/appli-<v>/kstore.paires par
@@ -63,6 +63,9 @@ done
 [ -n "${SUDO_USER:-}" ] || { echo "lancer par sudo (paquet et signature sous le compte appelant)" >&2; exit 1; }
 [ "$SANS" = 1 ] || [ -d "$SIGN" ] || { echo "--signature <GNUPGHOME> requis (clé de signature des images, hors dépôt)" >&2; exit 2; }
 [ -f "$DSOCLE/socle.env" ] || { echo "--socle <dossier des fichiers publiés du socle> requis" >&2; exit 2; }
+# architecture : celle du socle (amd64, ou arm64 pour Raspberry Pi : image USB seule)
+ARCH="$(sed -n 's/^ARCH=//p' "$DSOCLE/socle.env" | tr -d '"')"; ARCH="${ARCH:-amd64}"
+case "$ARCH" in amd64) SUFFIXE="" ;; arm64) SUFFIXE="-arm64" ;; *) echo "architecture du socle inconnue : $ARCH" >&2; exit 2 ;; esac
 [ -x "$SOCLE/construction/construire-couche.sh" ] || { echo "socle absent : $SOCLE" >&2; exit 1; }
 [ -s "$CLE" ] || { echo "clé publique absente : packaging/socle/kstore-publication.gpg" >&2; exit 1; }
 [ -s "$CLE_SOCLE" ] || { echo "clé publique du socle absente : packaging/socle/socle-publication.gpg" >&2; exit 1; }
@@ -109,7 +112,7 @@ if [ "$ETAPE" = livrables ]; then
   chmod 0755 "$X"
   "$SOCLE/construction/construire.sh" assembler --socle "$DSOCLE" --cle-socle "$CLE_SOCLE" --appli "$A" --sortie "$OUT" --formats "$FORMATS" \
     --ovf "$RACINE/tools/immuable-ova.py" --disque-go 8 --donnees-go 8 --usb-go 12 --iso-extra "$X"
-  mv "$OUT/kstore-$V.SHA256SUMS" "$OUT/SHA256SUMS"
+  mv "$OUT/kstore-$V$SUFFIXE.SHA256SUMS" "$OUT/SHA256SUMS"
   # page qui prépare le fichier de setup : publiée avec l'ISO et l'OVA, sous les mêmes empreintes signées
   python3 -I "$RACINE/kstore/_vendor/ksocle/page_setup/generer.py" "$ICI/setup/setup.json" --version "$V" --sortie "$OUT/kstore-setup.html"
   (cd "$OUT" && sha256sum kstore-setup.html >> SHA256SUMS)
