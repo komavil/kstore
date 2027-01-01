@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request
 from ksocle.admin.acces import Identite
+from ksocle.admin.frein import adresse
 from ksocle.admin.messages import Refus as RefusSocle
 
 from ..administration import ROLE_VSPHERE, portee_vsphere
@@ -109,6 +110,13 @@ def need(role: str):
     return dep
 
 
+def oublier_echecs(a, ip: str, compte: str) -> None:
+    """Échecs des gestes de cette personne depuis cette adresse (essais `session=True`), jamais ceux des connexions."""
+    cle = f's:{compte.casefold()[:256]}:{adresse(ip)}'
+    for e in list(a._frein._essais.get(cle, ())):
+        a._frein.rendre(e)
+
+
 def require_reauth(u: User, preuve: str | None, jetons: bool = True, mdp: bool = False) -> dict | None:
     """Opérations destructives : code TOTP (compte local à double authentification), mot de passe du compte (compte local
     sans, Active Directory) ou nouvelle connexion chez le fournisseur OIDC (preuve à usage unique, 5 min). Refus : HTTP 401
@@ -123,23 +131,19 @@ def require_reauth(u: User, preuve: str | None, jetons: bool = True, mdp: bool =
             db.audit(u.name, '-', 'auth.reauth.refus', u.name, {'motif': 'jeton d\'API'}, result='refusé')
             raise Refus(403, 'auth.jeton_refuse')
         return
-    a, ip, cle = _acces(), u.requete.client.host if u.requete.client else '?', f'reauth:{u.sub}'
-    a.freiner(cle)
+    a, ip = _acces(), u.requete.client.host if u.requete.client else '?'
     try:
         r = a.stock.lire('SELECT totp_etat FROM socle_comptes WHERE utilisateur=?', (u.name,)) if u.source == 'local' else []
         if not mdp and r and r[0]['totp_etat'] == 'on' and preuve and not re.fullmatch(r'\s*[0-9]{3} ?[0-9]{3}\s*', preuve):
-            a.echec(ip, u.name, 'local', 'reauth')           # double authentification active : le mot de passe ne suffit pas
+            with a.essai(ip, u.name, session=True) as e:
+                a.echec(ip, u.name, 'local', 'reauth', essai=e)           # double authentification active : le mot de passe ne suffit pas
             raise RefusSocle(401, 'auth.reauth')
         p = a.reauth(u.ident, preuve, u.requete.cookies, ip, mdp)
     except RefusSocle as e:
         if e.cle in ('auth.reauth', 'auth.reauth_mdp') and preuve:      # preuve absente : l'interface la demande, ce n'est pas un échec
-            with a._verrou:
-                a._echecs.setdefault(cle, []).append(time.time())
             db.audit(u.name, ip, 'auth.reauth.refus', u.name, {'methode': u.source}, result='refusé')
         raise
-    with a._verrou:                      # preuve donnée : les erreurs de frappe d'avant ne comptent plus
-        a._echecs.pop(cle, None)
-        a._echecs.pop(ip, None)
+    oublier_echecs(a, ip, u.name)        # preuve donnée : les erreurs de frappe d'avant ne comptent plus
     return p
 
 

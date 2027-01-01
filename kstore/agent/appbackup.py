@@ -1142,6 +1142,31 @@ def _plan(o: dict) -> dict:
     return kb.plan_cluster(o, *_cles_locales(), revoquees=hacle.revoquees())
 
 
+def stockage_retire(o: dict) -> list[str]:
+    """Nœud d'un cluster : volumes, groupes, pools et RAID en service que la sauvegarde ne connaît pas, ou plus petits dedans. Repris tel quel,
+    son état ferait disparaître leur configuration, sur les autres nœuds aussi."""
+    from ..schema import DesiredState
+    from . import engine, ha, hagen
+    if not ha.enabled():
+        return []
+    chemin = engine.APPLIED.lstrip('/')
+    if not any(k.startswith('data/' + os.path.dirname(chemin) + '/') for k in o['membres']):
+        return []                                   # dossier absent de la sauvegarde : laissé tel quel par la restauration
+    brut = o['membres'].get('data/' + chemin)
+    try:
+        la = DesiredState.model_validate_json(brut) if brut else DesiredState()
+    except ValueError as e:
+        raise PlanError('état de stockage de la sauvegarde illisible : restauration refusée sur un nœud de cluster') from e
+    return hagen.nommer(hagen.pertes(hagen.objets(engine.applied()), hagen.objets(la)))
+
+
+def _refuser_retrait(o: dict):
+    p = stockage_retire(o)
+    if p:
+        raise PlanError(f'cluster en service : cette sauvegarde ne connaît pas {", ".join(p)} ; la restaurer les ferait disparaître de la '
+                        'configuration. Restaurer une sauvegarde plus récente, ou supprimer d\'abord ces objets (page Stockage)')
+
+
 def inspecter(a: dict) -> dict:
     p = _chemin_recu(str(a.get('file') or ''))
     data = _lire_recu(p)
@@ -1154,6 +1179,7 @@ def inspecter(a: dict) -> dict:
     # ce que la restauration fera du cluster, dit avant de confirmer (avertissement de l'aperçu, traduit par la page
     # d'après « noeud », « raison » et « temoin_a_refaire » ; « note » : la même chose en clair pour l'API)
     ap['cluster_key'] = dict(kb.plan_public(plan), note=kb.plan_note(plan))
+    ap['stockage_retire'] = stockage_retire(o)
     ap.update(installed_version=__version__, current_host=socket.gethostname(), file=a.get('file'),
               migrations=kb.plus_ancienne(o['entete'], __version__))
     return ap
@@ -1171,6 +1197,7 @@ def restaurer(a: dict) -> dict:
         raise PlanError(str(e))
     from . import hacle
     hacle.refuser_ouvert('restauration')
+    _refuser_retrait(o)
     if any(x in ('active', 'activating') for x in run(
             ['systemctl', 'is-active', 'kstore-appbackup-restore.service', 'kstore-appbackup-restore.timer'],
             check=False, quiet=True).stdout.split()):
@@ -1356,6 +1383,7 @@ def appliquer_restauration() -> dict:
             o = kb.ouvrir(f.read(), phrase, __version__)
         from . import hacle
         hacle.refuser_ouvert('restauration')        # lancé entre la demande et maintenant
+        _refuser_retrait(o)                         # volume créé entre la demande et maintenant
         extra = (o['manifest'].get('kstore') or {}).get('extra') or {}
         hostname_avant = socket.gethostname()
         log('arrêt de l\'interface, du moteur et des services de partage')

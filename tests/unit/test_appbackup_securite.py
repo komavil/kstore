@@ -147,5 +147,5 @@ def test_totp_ascii_et_rejeu_commun(base_vide):
     u = utilisateur(c)
     with pytest.raises(Refus):                                     # même code rejoué pour confirmer un geste : refusé
         auth.require_reauth(u, un)
-    adm().acces._echecs.clear()
+    adm().acces._frein._essais.clear()
     auth.require_reauth(u, code(sec, 1))

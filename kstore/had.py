@@ -68,6 +68,7 @@ from . import bilan, clecluster
 from . import debits as mesure
 from . import juge
 from . import majcluster
+from . import recul
 
 CONF = '/etc/kstore/ha.json'
 KEY = '/etc/kstore/ha.key'
@@ -83,7 +84,9 @@ PAIR_VU = '/run/kstore-ha/pair.json'      # dernier battement du pair (tout chem
 # « stockage » = envoie et reçoit des battements par le réseau de stockage.
 CAP_ST = 'stockage'
 # « juge » = annonce l'état de son réseau de stockage et sait rendre la main quand il en est coupé (kstore/juge.py).
-CAPACITES = ['verif', clecluster.CAP, 'redemarrage', CAP_ST, juge.CAP, bilan.CAP]
+MAX_LISTE = 100
+CAP_CONFIG = 'config'       # configuration numérotée, choix d'un administrateur quand un nœud la refuse (kstore/agent/hagen.py)
+CAPACITES = ['verif', clecluster.CAP, 'redemarrage', CAP_ST, juge.CAP, bilan.CAP, CAP_CONFIG, recul.CAP]
 CHEMINS = {'repl': 'réplication', 'mgmt': 'management', 'st': 'stockage'}
 MINEURS = {'10': 'kha', '11': 'khb', '12': 'khc'}      # /proc/drbd → ressource (kstore.agent.ha.MINORS)
 RES_N3 = ['kha', 'khb', 'khc']
@@ -96,6 +99,15 @@ FIN_VOLONTAIRE = 30     # s après la fin d'une procédure : retours de ressourc
 ETAPES = {'entree': ['bascule', 'replication', 'lien'], 'sortie': ['lien', 'synchro', 'activation'],
           'arret': ['services'], 'reprise': ['reprise']}
 ATTENTE_ACCUSE = 20     # s : accusé du pair (lien HA coupé / rétabli), chemins revus
+
+
+def etat_a_recopier(p: dict, l: dict) -> bool:
+    """Le porteur annonce une autre configuration (empreinte, numéro ou certificat) que celle d'ici (pur). Celle que ce nœud a refusée n'est
+    redemandée que si elle change, ou si un administrateur l'a acceptée."""
+    h, g, r = p.get('hash'), (p.get('config') or {}).get('id'), l.get('etat_refus') or {}
+    if r and not r.get('accord') and r.get('hash') == h and r.get('id') == g:
+        return False
+    return bool((h and h != l.get('state_hash')) or (g and g != (l.get('etat_gen') or {}).get('id')) or tls_a_recopier(p.get('tls'), l))
 
 
 def drbd_brut() -> dict:
@@ -535,14 +547,14 @@ class MajCluster:
     def adresses_de(self, x: str) -> tuple:
         return (self.c['peer_ip'], self.c['peer_mgmt'], *([self.st_pair[x]] if self.st_pair.get(x) else []))
 
-    def requete(self, x: str, req: dict, timeout: int = 20, cle: bytes | None = None) -> dict | None:
+    def requete(self, x: str, req: dict, timeout: int = 20, cle: bytes | None = None, taille: int = 4 << 20) -> dict | None:
         """Requête signée à x, réponse rendue même en refus ({'ok': False, 'error'}) ; None si injoignable. cle : signée
         avec cette clé au lieu de celle du démon (renouvellement de la clé du cluster)."""
         for ip in self.adresses_de(x):
             try:
                 with socket.create_connection((ip, self.c['port_ha']), timeout=timeout) as s:
                     s.sendall(self.sig.emballer(req, cle) + b'\n')
-                    m = self.sig.deballer(s.makefile('rb').readline(4 << 20), f'tcp-{req.get("k")}-{ip}')
+                    m = self.sig.deballer(s.makefile('rb').readline(taille), f'tcp-{req.get("k")}-{ip}')
                     if m is not None and m['_n'] == x:      # la réponse d'un autre nœud n'est pas celle de x
                         return m
             except OSError:
@@ -1341,7 +1353,7 @@ class MajCluster:
         return agent(action, timeout=60)
 
 
-class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
+class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans, recul.Recul):
     def __init__(self):
         self.c = json.load(open(CONF))
         signe, aussi = clecluster.cles(open(KEY).read().strip(), clecluster.lire(clecluster.ETAT))
@@ -1385,6 +1397,7 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                     e.update({'etat': 'echec', 'detail': 'interrompue (démon kstore-ha redémarré) : relancer'})
             self.proc.update({'fin': time.time(), 'erreur': 'procédure interrompue par un redémarrage du démon'})
         self.lire_bilans()
+        self.lire_compteurs()
         self.majc_init()
         self.cle_init()
         self.mesureur = mesure.Mesureur()     # débit actuel des liens (schéma HA, 1.9.7)
@@ -1409,6 +1422,7 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                 quand = self.entendu(m, (m.get('entend') or {}).get(self.c['node'])) if canal == 'st' and self.aa else time.time()
                 if quand is None:
                     continue
+                self.noter_compteur(self.c['peer'], m)
                 self.pair = m           # avant l'horodatage : « vivant » n'est jamais vu avec un état vide
                 self.vu[canal] = quand
                 # lu par kstore.fence : le pair vit (n'importe quel chemin, management compris) et ce qu'il sert
@@ -1520,12 +1534,12 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
             self.debits = self.mesureur.mesurer()
             m = {'k': 'hb', 'deb': self.debits, 'role': l.get('role'), 'maint': l.get('maintenance'), 'gen': l.get('gen'),
                  'auto': l.get('auto'), 'was_active': l.get('was_active'), 'cede': self.cede,
-                 'disk': d.get('disk'), 'hash': l.get('state_hash'), 'tls': l.get('tls_sha256'), 'caps': CAPACITES,
+                 'disk': self.disque_annonce(d.get('disk')), 'hash': l.get('state_hash'), **self.annonce_config(), 'tls': l.get('tls_sha256'), 'caps': CAPACITES,
                  'vip': f"{self.c['vip']}/{self.c['prefix']}",
                  # raccordement du pair, affiché sur le schéma de la page HA (2026-12-20)
                  'iface': l.get('iface'), 'mgmt_iface': l.get('mgmt_iface'), 'rep_iface': l.get('rep_iface'),
                  'st_ip': l.get('st_ip'), 'since': l.get('since'), 'msince': l.get('maint_since'), 'liens': l.get('liens'),
-                 **self.annonce_juge(), **self.annonce_bilans(), 'roles': l.get('roles'), 'agregat_ok': l.get('agregat_ok'), 'cs': d.get('cs'),
+                 **self.annonce_juge(), **self.annonce_bilans(), **self.annonce_recul(), 'roles': l.get('roles'), 'agregat_ok': l.get('agregat_ok'), 'cs': d.get('cs'),
                  # maintenance coupée : « je coupe le lien HA » / nœuds notés en maintenance coupée ici (accusé)
                  'coupe': self.coupe_demandee, 'ack': l.get('pairs_coupes') or [], 'crepl': bool(l.get('coupe_repl')),
                  # opération demandée en cours ici (V13) : le pair ne signale pas comme une panne la bascule qui suit
@@ -1534,7 +1548,7 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                  'conns': l.get('conns') or []}
             if self.aa:
                 m.update({'res': {r: {k: x.get(k) for k in ('role', 'auto', 'gen', 'since')} |
-                                  {'disk': x.get('drbd', {}).get('disk'), 'cs': x.get('drbd', {}).get('cs'),
+                                  {'disk': self.disque_annonce(x.get('drbd', {}).get('disk')), 'cs': x.get('drbd', {}).get('cs'),
                                    'inc': bool(x.get('incomplete')), 'conns': x.get('conns') or []}
                                   for r, x in (l.get('ressources') or {}).items()},
                           'echecs': self.echecs_recents(),
@@ -1592,6 +1606,13 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                 elif str(m.get('k') or '').startswith('cle-'):      # renouvellement de la clé du cluster
                     try:
                         rep = d.tcp_cle(m)
+                    except Exception as e:
+                        rep = {'ok': False, 'error': str(e)}
+                    self.wfile.write(d.sig.emballer(rep) + b'\n')
+                elif m.get('k') in ('config-lire', 'config-objets', 'config-choix', 'config-garder'):
+                    # configuration refusée par un nœud, prise de service forcée : kstore/agent/hagen.py
+                    try:
+                        rep = d.config_recue(m)
                     except Exception as e:
                         rep = {'ok': False, 'error': str(e)}
                     self.wfile.write(d.sig.emballer(rep) + b'\n')
@@ -1753,7 +1774,7 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                 self.suivre_bilans()
                 self.noter_volontaire([self.pair] if self.pair_vivant() else [])
                 # procédure de maintenance en cours, ou lien HA coupé : aucune décision automatique
-                if not (self.en_cours or self.local.get('coupe_lien')):
+                if not (self.en_cours or self.local.get('coupe_lien') or self.suivre_recul()):
                     self.decider_aa() if self.aa else self.decider()
             except Exception as e:
                 journal(f'boucle : {e}', syslog.LOG_WARNING)
@@ -1763,7 +1784,10 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
         with self.verrou:
             journal(quoi or op)
             if op == 'ha.promote':
+                self.reprendre_config((args or {}).get('res') or 'kha')
                 self.prend = ((args or {}).get('res') or 'kha',)        # annoncé : l'autre nœud ne la prend pas au même instant
+                if not any(self.chemins_de(self.partenaire_de(self.prend[0])).values()):
+                    args = {**(args or {}), 'inconnu': True}
             try:
                 self.local = agent(op, args or {}, timeout=1800)
                 return self.local
@@ -1772,6 +1796,147 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
                 raise
             finally:
                 self.prend = ()
+
+    # ------------------------------------------------------------------ configuration du cluster : numéro, refus, choix (kstore/agent/hagen.py)
+    def annonce_config(self) -> dict:
+        l = self.local or {}
+        r = l.get('etat_refus') or {}
+        # listes bornées : un battement doit tenir dans un paquet UDP ; au-delà, le choix se fait sur le nœud lui-même
+        return {'config': l.get('etat_gen'), 'config_refus': {**{k: r.get(k) for k in ('motif', 'n', 'ici', 'date', 't')}, **{
+            k: (r.get(k) or [])[:MAX_LISTE] for k in ('pertes', 'cles', 'manque')}, 'tronque': len(r.get('cles') or []) > MAX_LISTE} if r and not r.get('accord') else None}
+
+    def recevoir_etat(self, x: str, b: dict | None, de: str, delai: int = 1800) -> bool:
+        """État du porteur transmis au moteur. Faux : rien n'a changé ici (injoignable, ou refusé : alerte, choix d'un administrateur)."""
+        if not b:
+            return False
+        rep = agent('ha.store', {'bundle': b}, timeout=delai) or {}
+        self.local = agent('ha.status')
+        f = rep.get('refus')
+        if f:
+            journal(f'configuration de {x} refusée ({f.get("motif")})' + (f' : {", ".join(f.get("pertes") or f.get("manque") or [])}' if f.get('pertes') or f.get('manque')
+                    else '') + ' ; choix d\'un administrateur attendu', syslog.LOG_ERR)
+            return False
+        journal('état désiré recopié depuis ' + de)
+        return True
+
+    def porteur(self) -> str | None:
+        """Nœud qui porte la configuration : celui qui sert kha."""
+        l = self.local or {}
+        if (((l.get('ressources') or {}).get('kha') or l).get('role')) == 'active':
+            return self.c['node']
+        return next((x for x in self.autres_noms() if self.vivant_de(x) and self.role_de(x, 'kha') == 'active'), None)
+
+    def reprendre_config(self, r: str):
+        """Avant de prendre le service qui porte la configuration : celle d'un nœud joignable, si elle est plus récente. Jamais bloquant."""
+        l = self.local or {}
+        if r != 'kha' or self.porteur() == self.c['node']:
+            return
+        n = (l.get('etat_gen') or {}).get('n') or 0
+        mieux = sorted(((g['n'], x) for x in self.autres_noms() if self.vivant_de(x) for g in [(self.hb_de(x) or {}).get('config') or {}]
+                        if isinstance(g.get('n'), int) and g['n'] > n), reverse=True)
+        for _, x in mieux:
+            try:
+                b = self.lire_config(x, 3)
+                if b and self.recevoir_etat(x, b, f'{x}, plus récent, avant la prise du service'):
+                    return
+            except Exception as e:  # noqa: BLE001 - le service passe d'abord ; les autres nœuds refuseront une configuration plus ancienne
+                journal(f'configuration de {x} non reprise : {e}', syslog.LOG_WARNING)
+
+    def lire_config(self, x: str, delai: int = 20) -> dict | None:
+        m = self.requete(x, {'k': 'config-lire'}, timeout=delai, taille=64 << 20)
+        return m.get('bundle') if m and m.get('ok') else None
+
+    def force_apercu(self) -> dict:
+        """Prise de service forcée : avec quelle configuration, ce qu'elle sert, et ce que d'autres nœuds connaissent en plus."""
+        ici = agent('ha.etat_objets')
+        gen, mes = ici.get('gen') or {}, ici.get('objets') or {}
+        absents, repris, muets, plus = {}, {}, [], []
+        for x in self.autres_noms():
+            h = (self.hb_de(x) or {}).get('config') or {}
+            if not self.vivant_de(x):
+                muets.append(x)
+                if isinstance(h.get('n'), int) and h['n'] > (gen.get('n') or 0):
+                    plus.append({'noeud': x, 'n': h['n'], 't': h.get('t')})
+                continue
+            m = self.requete(x, {'k': 'config-objets', 'connait': gen.get('id') or ''}, timeout=10) or {}
+            if not m.get('ok'):
+                continue                                # version d'avant : ne sait pas répondre
+            en_plus = sorted(k for k, t in (m.get('objets') or {}).items() if k not in mes or mes[k] < t)
+            # configuration issue de celle d'ici, ou ce nœud n'a pas encore de numéro : reprise avant la prise du service
+            if ((m.get('gen') or {}).get('n') or 0) > (gen.get('n') or 0) and (m.get('suite') or not gen) and self.porteur() != self.c['node']:
+                repris.update(dict.fromkeys(en_plus, x))
+            else:
+                absents.update(dict.fromkeys(en_plus, x))
+        nom = lambda k: {'raids': 'RAID', 'zpools': 'pool', 'volume_groups': 'groupe', 'volumes': 'volume'}[k.split(':', 1)[0]] + ' ' + k.split(':', 1)[1]  # noqa: E731
+        return {'gen': gen or None, 'volumes': sorted(k.split(':', 1)[1] for k in mes if k.startswith('volumes:')),
+                'absents': [{'nom': nom(k), 'noeud': x} for k, x in sorted(absents.items()) if k not in repris],
+                'repris': [{'nom': nom(k), 'noeud': x} for k, x in sorted(repris.items())], 'muets': muets, 'plus_recents': plus}
+
+    def force_controle(self, a: dict):
+        """Refusée tant que l'administrateur n'a pas vu, et renvoyé, la liste de ce que cette configuration ne connaît pas."""
+        la = sorted(x['nom'] for x in self.force_apercu()['absents'])
+        if la and sorted(str(x) for x in a.get('sans') or []) != la:
+            raise ValueError('la configuration de ce nœud ne connaît pas : ' + ', '.join(la) + ' ; relire l\'aperçu et confirmer cette liste')
+
+    def config_refus(self) -> dict:
+        """Nœuds qui refusent la configuration en service : ce que l'administrateur voit pour choisir."""
+        out = {}
+        r = (self.local or {}).get('etat_refus')
+        if r and not r.get('accord'):
+            out[self.c['node']] = {k: v for k, v in r.items() if k not in ('hash', 'contenu', 'id')}
+        for x in self.autres_noms():
+            r = (self.hb_de(x) or {}).get('config_refus')
+            if isinstance(r, dict) and self.vivant_de(x):
+                out[x] = r
+        return out
+
+    def config_choisir(self, a: dict) -> dict:
+        """Configuration refusée par un nœud : « garder » la sienne (le porteur la reprend), ou « accepter » celle du porteur, suppressions
+        comprises. cles : la liste que l'administrateur a vue. Peut être lancé de n'importe quel nœud."""
+        x, choix, cles = str(a.get('noeud') or ''), str(a.get('choix') or ''), [str(k) for k in a.get('cles') or []]
+        if choix not in ('garder', 'accepter') or x not in (self.c['node'], *self.autres_noms()):
+            raise ValueError('choix ou nœud inconnu')
+        if x != self.c['node']:
+            m = self.requete(x, {'k': 'config-choix', 'choix': choix, 'cles': cles}, timeout=600)
+            if not (m or {}).get('ok'):
+                raise ValueError(f'{x} : ' + str((m or {}).get('error') or 'pas de réponse'))
+            return {'ok': True}
+        r = (self.local or {}).get('etat_refus') or {}
+        if not r:
+            raise ValueError('aucune configuration refusée en attente d\'un choix')
+        if sorted(cles) != sorted(r.get('cles') or []):
+            raise ValueError('la configuration refusée a changé : relire la liste')
+        if choix == 'accepter':
+            agent('ha.etat_accepter', {'cles': cles})
+            self.local = agent('ha.status')
+            return {'ok': True}
+        p = self.porteur()
+        if not p or p == self.c['node']:
+            raise ValueError('aucun nœud joignable ne porte la configuration')
+        if CAP_CONFIG not in ((self.hb_de(p) or {}).get('caps') or []):
+            raise ValueError(f'{p} est dans une version d\'avant : le mettre à jour d\'abord')
+        m = self.requete(p, {'k': 'config-garder'}, timeout=600)
+        if not (m or {}).get('ok'):
+            raise ValueError(f'{p} : ' + str((m or {}).get('error') or 'pas de réponse'))
+        return {'ok': True}
+
+    def config_recue(self, m: dict) -> dict:
+        x, k = str(m.get('_n') or ''), m.get('k')
+        if x not in self.autres_noms():
+            raise ValueError('nœud inconnu')
+        if k == 'config-lire':
+            return {'ok': True, 'bundle': dict(agent('ha.etat_lire'), noeud=self.c['node'])}
+        if k == 'config-objets':
+            return {'ok': True, **agent('ha.etat_objets', {'connait': str(m['connait'])[:16]} if m.get('connait') else {})}
+        if k == 'config-choix':
+            return self.config_choisir({'noeud': self.c['node'], 'choix': m.get('choix'), 'cles': m.get('cles')})
+        b = self.lire_config(x)
+        if not b:
+            raise ValueError(f'configuration de {x} illisible')
+        journal(f'configuration de {x} gardée, choix d\'un administrateur')
+        agent('ha.etat_reprendre', {'bundle': b}, timeout=1800)
+        self.local = agent('ha.status')
+        return {'ok': True}
 
     # ------------------------------------------------------------------ départage des copies (kstore/bilan.py)
     def voix(self, r: str, depuis: float) -> bool:
@@ -1926,15 +2091,16 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
         if vivant and p.get('role') == 'active':
             if l.get('was_active'):     # l'ancien actif redémarré voit le pair actif : il reste passif pour de bon
                 self.local = agent('ha.seen_active')
-            if (p.get('hash') and p.get('hash') != l.get('state_hash')) or tls_a_recopier(p.get('tls'), l):
-                b = self.demander_etat()
-                if b:
-                    self.local = agent('ha.store', {'bundle': b}) and agent('ha.status')
-                    journal('état désiré recopié depuis le nœud actif')
+            if etat_a_recopier(p, l):
+                self.recevoir_etat(self.c['peer'], self.demander_etat(), 'le nœud actif', 300)
             return
         if l.get('maintenance') or self.reprendre_isole(l, p, vivant):
             return
         if l.get('drbd', {}).get('disk') != 'UpToDate':
+            return
+        if vivant and self.laisse_le_service(p, 'kha') and self.etat_stockage() not in juge.MAUVAIS and not bilan.bloque(self.bilan_de(self.c['peer'], 'kha')):
+            self.action('ha.promote', {'auto': True, 'tickle': self.conns_pair('kha')},
+                        f'{self.c["peer"]} revenu à un ancien état de ses disques, sa copie est refaite : ce nœud prend le service')
             return
         if not (vivant and 'kha' in (p.get('isoles') or [])):
             self.libre = 0.0
@@ -2065,13 +2231,8 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
         if e['pair_vivant'] and pres.get('kha', {}).get('role') == 'active' and e['moi'].get('kha', {}).get('role') != 'active':
             if l.get('was_active'):
                 self.local = agent('ha.seen_active')
-            if (p.get('hash') and p.get('hash') != l.get('state_hash')) or tls_a_recopier(p.get('tls'), l):
-                b = self.demander_etat()
-                if b:
-                    agent('ha.store', {'bundle': b}, timeout=1800)
-                    self.local = agent('ha.status')
-                    journal('état désiré recopié depuis ' + self.c['peer'] + ' (porteur de la configuration)')
-                    return
+            if etat_a_recopier(p, l) and self.recevoir_etat(self.c['peer'], self.demander_etat(), self.c['peer'] + ' (porteur de la configuration)'):
+                return
         d = regles_aa(e)
         if d['alerte'] and d['alerte'] != self.alerte:
             journal(d['alerte'], syslog.LOG_WARNING)
@@ -2156,7 +2317,7 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
             out = {'local': self.local, 'peer': {k: v for k, v in self.pair.items() if not k.startswith('_')},
                    'peer_alive': self.pair_vivant(),
                    'seen': {k: (round(maintenant - v, 1) if v else None) for k, v in self.vu.items()},
-                   'chemins': self.etat_chemins(), 'stockage': self.etat_juge(), 'copies': self.local.get('sb') or {}, 'alert': self.alerte, 'events': EVENEMENTS[-30:], 'ecart': self.ecart(), 'proc': self.proc,
+                   'chemins': self.etat_chemins(), 'stockage': self.etat_juge(), 'copies': self.local.get('sb') or {}, 'config': self.config_refus(), 'alert': self.alerte, 'events': EVENEMENTS[-30:], 'ecart': self.ecart(), 'proc': self.proc,
                    'en_cours': self.en_cours, 'debits': self.debits}
             if self.aa:
                 out['temoin'] = {'ok': self.temoin_ok(), 'adresse': f"{self.c['temoin']}:{self.c.get('port_temoin', 7796)}",
@@ -2172,12 +2333,18 @@ class Demon(MajCluster, clecluster.RenouvellementCle, juge.Juge, bilan.Bilans):
         if op == 'switchover' and self.aa:
             raise ValueError('actif / actif : chaque ressource revient seule à son nœud préféré ; pour libérer ce nœud, '
                              'le mettre en maintenance')
+        if op == 'force':
+            self.force_controle(a)
         if op == 'force' and self.aa:
             res = None
             for r, x in (self.local.get('ressources') or {}).items():
                 if x.get('role') != 'active':
                     res = self.action('ha.promote', {'res': r, 'force': True}, f'prise forcée de {r} par l\'administrateur')
             return res or self.local
+        if op == 'force_apercu':
+            return self.force_apercu()
+        if op == 'config':
+            return self.config_choisir(a)
         if op == 'copie':
             return self.choisir_copie(str(a.get('res') or 'kha'), str(a.get('garder') or ''))
         if op == 'ack':
@@ -2711,6 +2878,12 @@ class DemonN3(Demon):
     def voix(self, r: str, depuis: float) -> bool:
         return any(max(v.values()) > depuis for v in self.vus.values())
 
+    def gel_a_lever(self, r: str) -> bool:
+        """Écritures gelées par kstore.fence alors qu'un autre nœud répond et que le réseau de stockage est là : noter la copie perdue les
+        rend (sinon ce nœud se croirait isolé au bout de DEAD s)."""
+        b = self.bilans.get(r) or {}
+        return bool(b) and b.get('n') is None and self.voix(r, self.relie_a(r))
+
     def oublier_temoin(self):
         pass
 
@@ -2765,6 +2938,7 @@ class DemonN3(Demon):
                 quand = self.entendu(m, (m.get('vus') or {}).get(self.c['node'])) if canal == 'st' else time.time()
                 if quand is None:
                     continue
+                self.noter_compteur(x, m)
                 self.hb[x] = m
                 self.vus[x][canal] = quand
                 self.fusionner(m.get('mem') or {})
@@ -2799,13 +2973,13 @@ class DemonN3(Demon):
             self.debits = self.mesureur.mesurer()
             m = {'k': 'hb', 'deb': self.debits, 'mode': 'n3', 'tt': maintenant, 'role': l.get('role'), 'maint': l.get('maintenance'),
                  'caps': CAPACITES,
-                 'gen': l.get('gen'), 'auto': l.get('auto'), 'was_active': l.get('was_active'), 'hash': l.get('state_hash'),
+                 'gen': l.get('gen'), 'auto': l.get('auto'), 'was_active': l.get('was_active'), 'hash': l.get('state_hash'), **self.annonce_config(),
                  'tls': l.get('tls_sha256'), 'vips': l.get('vips'), 'iface': l.get('iface'), 'mgmt_iface': l.get('mgmt_iface'),
                  'rep_iface': l.get('rep_iface'), 'st_ip': l.get('st_ip'), 'mgmt_ip': self.c['mgmt_ip'],
                  'since': l.get('since'), 'msince': l.get('maint_since'), 'liens': l.get('liens'), 'roles': l.get('roles'),
-                 'rep_membres': l.get('rep_membres'), **self.annonce_juge(), **self.annonce_bilans(),
+                 'rep_membres': l.get('rep_membres'), **self.annonce_juge(), **self.annonce_bilans(), **self.annonce_recul(),
                  'res': {r: {k: x.get(k) for k in ('role', 'auto', 'gen', 'since')} |
-                         {'disk': (brut.get(r) or {}).get('disk') or x.get('drbd', {}).get('disk'),
+                         {'disk': self.disque_annonce((brut.get(r) or {}).get('disk') or x.get('drbd', {}).get('disk')),
                           'cs': (brut.get(r) or {}).get('cs') or x.get('drbd', {}).get('cs'),
                           'pdsk': (brut.get(r) or {}).get('pdsk'), 'inc': bool(x.get('incomplete')),
                           'conns': x.get('conns') or []}
@@ -2849,7 +3023,7 @@ class DemonN3(Demon):
             autre = b if self.c['node'] == a else a
             prec = self.memoire.get(r) or {}
             if d.get('pdsk') != 'UpToDate' and prec.get('serveur') == self.c['node'] and autre in (prec.get('a_jour') or []) and \
-                    (self.bilans.get(r) or {}).get('clients') in (None, '?', 'non'):
+                    (self.bilans.get(r) or {}).get('clients') in (None, '?', 'non') and not self.gel_a_lever(r):
                 continue        # coupure en cours, aucun client servi sans l'autre copie : elle reste à jour (kstore/bilan.py)
             v = {'serveur': self.c['node'], 'a_jour': [self.c['node']] + ([autre] if d.get('pdsk') == 'UpToDate' else []),
                  't': maintenant}
@@ -2944,14 +3118,8 @@ class DemonN3(Demon):
         if porteur and ((l.get('ressources') or {}).get('kha') or {}).get('role') != 'active':
             if l.get('was_active'):
                 self.local = agent('ha.seen_active')
-            h = self.hb[porteur].get('hash')
-            if (h and h != l.get('state_hash')) or tls_a_recopier(self.hb[porteur].get('tls'), l):
-                b = self.etat_de(porteur)
-                if b:
-                    agent('ha.store', {'bundle': b}, timeout=1800)
-                    self.local = agent('ha.status')
-                    journal(f'état désiré recopié depuis {porteur} (porteur de la configuration)')
-                    return
+            if etat_a_recopier(self.hb[porteur], l) and self.recevoir_etat(porteur, self.etat_de(porteur), f'{porteur} (porteur de la configuration)'):
+                return
         self.verdicts, self.st_blocage = self.suivre_juge(), ''
         self.perimer()
         self.ranger()
@@ -3019,7 +3187,7 @@ class DemonN3(Demon):
                 self.suivre_stockage()
                 self.suivre_bilans()
                 self.noter_volontaire([self.hb[x] for x in self.autres if self.vivant(x)])
-                if not (self.en_cours or self.local.get('coupe_lien')):
+                if not (self.en_cours or self.local.get('coupe_lien') or self.suivre_recul()):
                     self.decider_n3()
             except Exception as e:
                 journal(f'boucle : {e}', syslog.LOG_WARNING)
@@ -3049,7 +3217,7 @@ class DemonN3(Demon):
                              for x in self.autres},
                     'memoire': {r: v for r, v in self.memoire.items() if r in RES_N3},
                     'complet': bool(self.memoire.get('_complet')),
-                    'chemins': self.etat_chemins(), 'stockage': self.etat_juge(), 'copies': self.local.get('sb') or {}, 'alert': self.alerte, 'events': EVENEMENTS[-30:], 'ecart': self.ecart(),
+                    'chemins': self.etat_chemins(), 'stockage': self.etat_juge(), 'copies': self.local.get('sb') or {}, 'config': self.config_refus(), 'alert': self.alerte, 'events': EVENEMENTS[-30:], 'ecart': self.ecart(),
                     'retour': {r: round(maintenant - t, 1) for r, t in self.pret.items()}, 'proc': self.proc,
                     'en_cours': self.en_cours, 'debits': self.debits}
         if op == 'maintenance':
@@ -3060,11 +3228,16 @@ class DemonN3(Demon):
             raise ValueError('3 nœuds : chaque ressource revient seule à son nœud ; pour libérer ce nœud, le mettre en '
                              'maintenance')
         if op == 'force':
+            self.force_controle(a)
             res = None
             for r, x in (self.local.get('ressources') or {}).items():
                 if x.get('role') != 'active':
                     res = self.action('ha.promote', {'res': r, 'force': True}, f'prise forcée de {r} par l\'administrateur')
             return res or self.local
+        if op == 'force_apercu':
+            return self.force_apercu()
+        if op == 'config':
+            return self.config_choisir(a)
         if op == 'copie':
             return self.choisir_copie(str(a.get('res') or 'kha'), str(a.get('garder') or ''))
         if op == 'ack':
@@ -3129,14 +3302,14 @@ def main():
         n3 = json.load(fh).get('mode') == 'n3'
     if n3:
         d = DemonN3()
-        for f in (d.ecouter_udp, d.battre, d.serveur_tcp, d.controle, d.cle_suivre, d.boucle_juge, d.veiller_gel):
+        for f in (d.ecouter_udp, d.battre, d.serveur_tcp, d.controle, d.cle_suivre, d.boucle_juge, d.veiller_gel, d.compter):
             threading.Thread(target=f, daemon=True, name=f.__name__).start()
         journal(f'kstore-ha démarré : nœud {d.c["node"]} du cluster à 3 nœuds {d.c["cluster"]} ('
                 + ', '.join(f'{x} {n["rep_ip"]} / {n["mgmt_ip"]}' for x, n in d.autres.items()) + ')')
         d.boucle()
         return 0
     d = Demon()
-    for f in (d.ecouter_udp, d.battre, d.serveur_tcp, d.controle, d.majc_suivi, d.cle_suivre, d.boucle_juge, d.veiller_gel) + ((d.temoin,) if d.aa else ()):
+    for f in (d.ecouter_udp, d.battre, d.serveur_tcp, d.controle, d.majc_suivi, d.cle_suivre, d.boucle_juge, d.veiller_gel, d.compter) + ((d.temoin,) if d.aa else ()):
         threading.Thread(target=f, daemon=True, name=f.__name__).start()
     journal(f'kstore-ha démarré : nœud {d.c["node"]}, pair {d.c["peer"]} ({d.c["peer_ip"]} / {d.c["peer_mgmt"]})')
     d.boucle()

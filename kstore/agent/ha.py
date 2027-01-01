@@ -1317,6 +1317,9 @@ def _ecrire_cle(key: str):
 
 def _ecrire_conf(c: dict, exige: bool = True):
     t = json.dumps(c, indent=1)
+    if not os.path.lexists(CONF):
+        from . import hagen
+        hagen.oublier()                                # nouveau cluster : numéros de l'ancien sans objet
     hascelle.annoncer(CONF, t, exige)                  # copie du disque système d'abord (hascelle.py)
     write_atomic(CONF, t, 0o644)
 
@@ -2166,7 +2169,7 @@ def status() -> dict:
             'disk': c['disk'], 'port_drbd': c['port_drbd'], 'port_ha': c['port_ha'], 'vgs': sorted(ha_vgs()),
             # agrégation : LUN des membres dans le groupe local de « kha », et tous connectés (None sans agrégat)
             'disk_extra': list(c.get('disk_extra') or []), 'agregat_ok': _agregat_ok(c),
-            'state_hash': state_hash(), 'tls_sha256': _tls_empreinte(),
+            'state_hash': state_hash(), **_etat_config(st), 'tls_sha256': _tls_empreinte(),
             # pour le schéma de la page HA (adresse de stockage du nœud, carte de réplication) — 2026-12-20
             'st_ip': _st_propre(c), 'st_pairs': st_pairs(c), 'rep_iface': rep,
             'rep_membres': next((list(e.get('interfaces') or []) for e in _conf_reseau() if e.get('name') == rep), []),
@@ -2312,7 +2315,7 @@ def _maint_status(st: dict) -> dict:
     Point d'accroche des alertes (lot B) : ne pas signaler « réplication déconnectée » quand coupe_repl est vrai ici
     ou quand pairs_coupes n'est pas vide. redemarrage : nœud qui redémarre avec l'accord des autres (redemarrage.py)."""
     from . import redemarrage
-    return {'sb': st.get('sb') or {}, 'tenir': st.get('tenir') or [], 'isoles': st.get('isoles') or {}, 'arret_s': st.get('arret_s'),
+    return {'sb': st.get('sb') or {}, 'recul': st.get('recul') or {}, 'entier': st.get('entier') or [], 'refaites': st.get('refaites') or [], 'tenir': st.get('tenir') or [], 'isoles': st.get('isoles') or {}, 'arret_s': st.get('arret_s'),
             'coupe_repl': bool(st.get('coupe_repl')), 'coupe_lien': bool(st.get('coupe_lien')),
             'pairs_coupes': list(st.get('pairs_coupes') or []), 'arret': bool(st.get('arret')),
             'gen_entree': st.get('gen_entree') or {}, 'volontaire_t': volontaire_t(),
@@ -2629,17 +2632,20 @@ def _oublier_choix(r: str):
         _save_state_brut(sb={k: v for k, v in (st.get('sb') or {}).items() if k != r}, tenir=[x for x in st.get('tenir') or [] if x != r])
 
 
-def garder_copie(res: str | None, garder: bool, actor: str = '?') -> dict:
+def garder_copie(res: str | None, garder: bool, actor: str = '?', entier: bool = False) -> dict:
     """Choix de l'administrateur, appliqué sur chaque nœud ; rejouable. garder : la copie d'ici fait foi, la réplication repart d'elle ; sinon
-    elle est écartée et refaite depuis l'autre nœud."""
+    elle est écartée et refaite depuis l'autre nœud. entier : l'un des deux est revenu à un ancien état de ses disques (kstore/recul.py), DRBD ne
+    connaît pas tous les blocs différents."""
     r = _r(res)
     if r not in (state().get('sb') or {}):
         return status()             # déjà appliqué ici
     log(f'haute disponibilité : copie de {r} {"gardée" if garder else "écartée"} sur ce nœud par {actor}')
     if not garder:
-        return resolve_split(actor, r)
+        resolve_split(actor, r, entier or r in (state().get('entier') or []))
+        return recul_fini(r)
     run(['drbdadm', 'disconnect', r], check=False)
     _oublier_choix(r)
+    recul_fini(r)
     run(['drbdadm', 'connect', r], check=False)
     if not multi() and state()['role'] != 'active':
         _save_state_brut(was_active=True)       # reprise par le démon dès que l'autre nœud a rendu la main
@@ -2649,6 +2655,64 @@ def garder_copie(res: str | None, garder: bool, actor: str = '?') -> dict:
 def _refus_choix(st: dict, r: str, d: dict):
     if r in (st.get('sb') or {}) and d.get('cs') in bilan.HORS:
         raise PlanError(f'{r} : deux copies différentes, choisir d\'abord celle à garder (page Haute disponibilité)')
+
+
+def _refus_recul(st: dict, r: str, force: bool):
+    """Copie d'un nœud revenu en arrière : jamais servie, sauf demande explicite. Elle n'est alors reliée qu'après le choix d'un administrateur."""
+    if r not in (st.get('recul') or {}):
+        return
+    if not force:
+        raise PlanError(f'{r} : copie ancienne (ce nœud est revenu à un snapshot ou à une sauvegarde de ses disques), elle doit d\'abord être '
+                        'refaite en entier depuis l\'autre nœud')
+    _save_state_brut(sb={**(st.get('sb') or {}), r: {'t': int(time.time()), 'copies': {}}})
+    recul_fini(r, True)
+
+
+def _tenir_inconnu(r: str, d: dict, inconnu: bool):
+    """Autre nœud jamais entendu depuis le démarrage : ce nœud ne sait pas si ses disques sont revenus en arrière. Réplication tenue arrêtée, le
+    démon compare avant de relier (sinon DRBD recopierait aussitôt une partie de cette copie sur l'autre)."""
+    if inconnu and d.get('cs') in bilan.HORS and d.get('cs') != 'StandAlone':
+        run(['drbdadm', 'disconnect', r], check=False)
+
+
+def recul_note(relies: list[str], actor: str = '?') -> dict:
+    """Ce nœud est revenu à un ancien état de ses disques (kstore/recul.py). Noté sur disque, puis réplication arrêtée : DRBD croirait les deux
+    copies reliées et n'en recopierait qu'une partie. relies : copies reliées jusqu'ici, adresse déjà bloquée : aucune écriture confirmée ici seulement."""
+    from . import alertes
+    if not state().get('recul'):
+        log(f'haute disponibilité : disques de ce nœud revenus à un ancien état, copies à refaire en entier ({actor})')
+        _save_state_brut(recul={r: {'t': int(time.time()), 'relie': r in relies} for r in ressources()})
+        alertes.signaler('ha-recul', 'Nœud revenu à un ancien état de ses disques', 'Snapshot ou sauvegarde restaurée : sa copie ne sert pas '
+                         'tant qu\'elle n\'a pas été refaite en entier.', 'danger')
+    for r in ressources():
+        if drbd(r).get('up') and drbd(r).get('cs') != 'StandAlone':
+            run(['drbdadm', 'disconnect', r], check=False)
+    return status()
+
+
+def recul_fini(res: str | None, entier: bool = False) -> dict:
+    """entier : un administrateur choisit ; la copie écartée, quelle qu'elle soit, sera refaite en entier."""
+    from . import alertes
+    r, st = _r(res), state()
+    _save_state_brut(recul={k: v for k, v in (st.get('recul') or {}).items() if k != r},
+                     entier=sorted({*(st.get('entier') or []), r}) if entier else [x for x in st.get('entier') or [] if x != r],
+                     refaites=[x for x in st.get('refaites') or [] if x != r])
+    if not state().get('recul') and not state().get('refaites'):
+        alertes.lever('ha-recul')
+    return status()
+
+
+def refaire(res: str | None, actor: str = '?') -> dict:
+    """Copie ancienne de ce nœud refaite en entier depuis l'autre ; rejouable."""
+    r = _r(res)
+    if r not in (state().get('recul') or {}):
+        return status()
+    if drbd(r).get('role') == 'Primary':
+        raise PlanError(f'{r} est servie par ce nœud : sa copie ne peut pas être refaite')
+    resolve_split(actor, r, entier=True)
+    st = state()                # noté jusqu'à la fin de la copie : l'autre nœud prend le service, l'alerte reste
+    _save_state_brut(recul={k: v for k, v in (st.get('recul') or {}).items() if k != r}, refaites=sorted({*(st.get('refaites') or []), r}))
+    return status()
 
 
 def perimer(res: str | None, actor: str = '?') -> dict:
@@ -2698,7 +2762,7 @@ def _status_n3(c: dict, st: dict) -> dict:
            'vips': {r: f'{v}/{c["prefix"]}' for r, v in c['vips'].items()}, 'propre': own,
            'iface': c['iface'], 'mgmt_iface': c['mgmt_iface'], 'local_ip': c['local_ip'], 'mgmt_ip': c['mgmt_ip'],
            'disk': c['disk'], 'disk_b': c['disk_b'], 'port_drbd': c['port_drbd'], 'port_ha': c['port_ha'],
-           'vgs': sorted(ha_vgs()), 'state_hash': state_hash(), 'tls_sha256': _tls_empreinte(),
+           'vgs': sorted(ha_vgs()), 'state_hash': state_hash(), **_etat_config(st), 'tls_sha256': _tls_empreinte(),
            'st_ip': _st_propre(c), 'st_pairs': st_pairs(c), 'rep_iface': rep,
            'rep_membres': next((list(e.get('interfaces') or []) for e in _conf_reseau() if e.get('name') == rep), []),
            'mgmt_net': _reseau_mgmt(c), 'rep_net': _reseau_rep(c, rep),
@@ -2878,10 +2942,32 @@ def state_hash() -> str:
     return hashlib.sha256(json.dumps(_bundle(), sort_keys=True).encode()).hexdigest()
 
 
+def _paquet_etat() -> dict:
+    """État de ce nœud et son numéro (hors empreinte : une version d'avant l'ignore). ad_incomplet : jonction AD déclarée ici mais son blob
+    manque ; ce n'est pas une sortie du domaine."""
+    from . import hagen, identity, shares
+    b = _bundle()
+    g = hagen.courante(b['applied']) if state()['role'] == 'active' else hagen.lire()
+    d = shares.directory()
+    return dict(b, hash=hashlib.sha256(json.dumps(b, sort_keys=True).encode()).hexdigest(), **({'etat_gen': g} if g else {}),
+                **({'ad_incomplet': True} if not os.path.exists(shares.DIRECTORY) or (d.get('mode') == 'ad' and d.get('ha') and not os.path.exists(identity.ODJ)) else {}))
+
+
+def _etat_config(st: dict) -> dict:
+    """Numéro de la configuration (augmenté ici si ce nœud la porte), refus en attente d'un choix, stockage laissé de côté."""
+    from . import engine, hagen
+    if st.get('role') == 'active':
+        try:
+            hagen.courante(read(engine.APPLIED) or '')
+        except OSError as e:
+            log(f'haute disponibilité : numéro de configuration non écrit : {e}')
+    return hagen.etat()
+
+
 def export_state() -> dict:
     if state()['role'] != 'active':
         raise PlanError('seul le nœud actif exporte l\'état')
-    b = dict(_bundle(), hash=state_hash())
+    b = _paquet_etat()
     # certificat de l'interface (hors empreinte de l'état : son changement est annoncé à part, champ « tls » du
     # battement de kstore-ha, pour qu'un pair d'une version précédente ne recopie pas l'état en boucle)
     try:
@@ -2946,6 +3032,55 @@ def _controler_etat(b: dict, c: dict):
         drbd_valider(b['drbd'])
 
 
+MOTIFS_REFUS = {
+    'ancien': 'configuration reçue plus ancienne que celle de ce nœud, refusée',
+    'perte': 'configuration reçue sans un stockage de ce nœud, et sans sa suppression confirmée, refusée',
+    'sans_numero': 'configuration reçue d\'une version sans numéro, sans un stockage de ce nœud, refusée',
+    'incomplet': 'configuration reçue incomplète, refusée'}
+
+
+def _ecrire_passdb(neuf: bytes):
+    os.makedirs(os.path.dirname(PASSDB), exist_ok=True)
+    try:
+        with open(PASSDB, 'rb') as fh:
+            change = fh.read() != neuf
+    except OSError:
+        change = True
+    if change:
+        tmp = PASSDB + '.kstore-ha'
+        with open(tmp, 'wb') as fh:
+            fh.write(neuf)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, PASSDB)
+        # smbd garde ouverte l'ancienne base (fichier remplacé, même nom) : sans redémarrage, après une bascule, les
+        # comptes ou mots de passe reçus depuis son démarrage étaient refusés (banc lot L 2026-12-24 21:04 :
+        # NT_STATUS_LOGON_FAILURE sur le nœud promu, accepté après son redémarrage). Seulement si ce nœud ne sert
+        # rien (actif / passif : nœud passif) ; en actif / actif, le nœud qui sert B garde ses sessions SMB et relit
+        # la base à son prochain redémarrage de smbd.
+        if not (multi() and detenues()):
+            run(['systemctl', 'try-restart', 'smbd.service'], check=False, quiet=True)
+
+
+def _manque_a_l_etat(b: dict) -> list[str]:
+    """Ce que l'état reçu utilise sans le joindre, alors que ce nœud l'a : fichier perdu ou illisible sur le porteur, jamais une suppression."""
+    from . import block, repl, shares
+    texte = b.get('applied') or ''
+    d = DesiredState.model_validate_json(texte) if texte else DesiredState()
+    recus, out = b.get('secrets') or {}, []
+    if os.path.isdir(block.SECRETS):
+        out += [f'secret {f}' for f in sorted(os.listdir(block.SECRETS)) if f not in recus and f'"{f}"' in texte]
+    if 'passdb' in b and not b['passdb'] and os.path.exists(PASSDB) and d.users:
+        out.append('base des comptes SMB')
+    ici = shares.directory()
+    if b.get('ad_incomplet') and not b.get('ad') and ici.get('mode') == 'ad' and ici.get('ha'):
+        out.append('jonction au domaine')
+    if isinstance(b.get('repl'), dict):
+        source = ('id_ed25519', 'id_ed25519.pub', 'cibles.json')
+        out += [f'réplication : {n}' for n, (p, _) in repl.FICHIERS_HA.items()
+                if b['repl'].get(n) is None and os.path.exists(p) and (d.replications if n in source else d.repl_recv)]
+    return out
+
+
 def store_state(b: dict) -> dict:
     """Nœud passif : enregistre l'état désiré, les secrets CHAP et la base SMB du nœud actif, sans rien appliquer."""
     from . import block, engine
@@ -2956,7 +3091,15 @@ def store_state(b: dict) -> dict:
         raise PlanError('nœud actif : il ne reçoit pas l\'état de son pair')
     _controler_etat(b, c)
     applied = b.get('applied') or ''
-    avant = engine.applied()
+    avant, texte_avant = engine.applied(), read(engine.APPLIED) or ''
+    from . import hagen
+    permis: set[str] = set()
+    if 'applied' in b:
+        refus, permis = hagen.recevoir(b, avant, multi(), _manque_a_l_etat(b))
+        if refus:
+            # rien n'est écrit : configuration plus ancienne, ou volume disparu sans suppression confirmée (kstore/agent/hagen.py)
+            log('haute disponibilité : ' + MOTIFS_REFUS[refus['motif']] + (f' : {", ".join(refus["pertes"] or refus["manque"])}' if refus['pertes'] or refus['manque'] else ''))
+            return {'hash': state_hash(), 'refus': refus}
     if applied:
         recu = DesiredState.model_validate_json(applied)
         os.makedirs(os.path.dirname(engine.APPLIED), exist_ok=True)
@@ -2972,6 +3115,7 @@ def store_state(b: dict) -> dict:
         # encore recopié »)
         os.unlink(engine.APPLIED)
     if 'applied' in b:
+        hagen.adopter(b, permis if multi() and detenues() else set(), texte_avant)
         recu = engine.applied()
         engine.noter_recu(avant, part_locale(recu) if multi() and detenues() else None)
     if 'alertes' in b:         # pair d'une version sans alertes : rien n'est touché
@@ -2987,26 +3131,7 @@ def store_state(b: dict) -> dict:
     if not b.get('passdb') and os.path.exists(PASSDB):
         os.unlink(PASSDB)
     if b.get('passdb'):
-        os.makedirs(os.path.dirname(PASSDB), exist_ok=True)
-        neuf = base64.b64decode(b['passdb'])
-        try:
-            with open(PASSDB, 'rb') as fh:
-                change = fh.read() != neuf
-        except OSError:
-            change = True
-        if change:
-            tmp = PASSDB + '.kstore-ha'
-            with open(tmp, 'wb') as fh:
-                fh.write(neuf)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, PASSDB)
-            # smbd garde ouverte l'ancienne base (fichier remplacé, même nom) : sans redémarrage, après une bascule, les
-            # comptes ou mots de passe reçus depuis son démarrage étaient refusés (banc lot L 2026-12-24 21:04 :
-            # NT_STATUS_LOGON_FAILURE sur le nœud promu, accepté après son redémarrage). Seulement si ce nœud ne sert
-            # rien (actif / passif : nœud passif) ; en actif / actif, le nœud qui sert B garde ses sessions SMB et relit
-            # la base à son prochain redémarrage de smbd.
-            if not (multi() and detenues()):
-                run(['systemctl', 'try-restart', 'smbd.service'], check=False, quiet=True)
+        _ecrire_passdb(base64.b64decode(b['passdb']))
     _recevoir_ad(b)
     if isinstance(b.get('repl'), dict):
         from . import repl
@@ -3042,6 +3167,75 @@ def store_state(b: dict) -> dict:
         # actif / actif : ce nœud sert la ressource B ; il applique tout de suite sa part du nouvel état
         out['apply'] = appliquer_part(avant, 'copie de l\'état depuis le nœud qui porte la configuration')
     return out
+
+
+# ------------------------------------------------------------------ configuration refusée : choix d'un administrateur
+def etat_objets(connait: str = '') -> dict:
+    """Stockage connu de la configuration d'ici, et si elle descend de la génération « connait » d'un autre nœud."""
+    from . import engine, hagen
+    g = hagen.courante(read(engine.APPLIED) or '') if state()['role'] == 'active' else hagen.lire()
+    return {'gen': {k: g[k] for k in ('n', 'id', 't')} if g else None, 'objets': hagen.objets(engine.applied()),
+            'suite': bool(g and connait and any(x == connait for _, x in g['histoire']))}
+
+
+def etat_accepter(cles: list[str], actor: str = '?') -> dict:
+    """Un administrateur accepte la configuration refusée ici, suppressions comprises."""
+    from . import hagen
+    hagen.accorder(cles)
+    log(f'haute disponibilité : configuration refusée acceptée par {actor}' + (f', {", ".join(hagen.nommer(cles))} à retirer' if cles else ''))
+    return status()
+
+
+def etat_reprendre(b: dict, actor: str = '?') -> dict:
+    """Nœud qui porte la configuration : un administrateur garde celle d'un autre nœud, plus récente ou différente. Plus récente : prise
+    entière. Différente : celle d'ici, complétée par le stockage en plus. Rien n'est créé ni effacé ici ; en cas d'échec, tout est remis."""
+    from . import block, engine, hagen, repl, shares
+    from .plan import plan_hash
+    c = conf()
+    if not c or state()['role'] != 'active':
+        raise PlanError('réservé au nœud qui porte la configuration')
+    _controler_etat(b, c)
+    lui = hagen.controler(b.get('etat_gen'))
+    if not b.get('applied'):
+        raise PlanError('configuration reçue vide : rien n\'est changé')
+    recu, ici, texte = DesiredState.model_validate_json(b['applied']), engine.applied(), read(engine.APPLIED) or ''
+    moi = hagen.courante(texte)
+    entiere = bool(lui) and hagen.descend(moi, lui)
+    voulu = recu if entiere else hagen.unir(ici, recu)
+    log(f'haute disponibilité : configuration {"reprise" if entiere else "complétée"} depuis {str(b.get("noeud") or "?")[:31]} par {actor}')
+    for k, v in (b.get('secrets') or {}).items():
+        if entiere or not os.path.exists(f'{block.SECRETS}/{k}'):
+            block.secret_set(k, str(v))
+    if b.get('passdb') and (entiere or not os.path.exists(PASSDB)):
+        _ecrire_passdb(base64.b64decode(b['passdb']))
+    cles = repl.bundle()
+    if any(n not in cles for n in b.get('repl') or {}):
+        repl.recevoir({**b['repl'], **cles})
+    if b.get('ad') and (entiere or shares.directory().get('mode') != 'ad'):
+        _recevoir_ad(b)
+    neuf = voulu.model_dump_json(indent=1)
+    with engine.LOCK, hagen.VERROU:
+        if (read(engine.APPLIED) or '') != texte:
+            raise PlanError('la configuration vient de changer : recommencer')
+        hagen.mettre_de_cote(texte)
+        write_atomic(engine.APPLIED, neuf, 0o600)
+        engine.rien_a_creer()
+    try:
+        units = _plan_reprise(engine, voulu)
+        if any(u.confirm for u in units):
+            raise PlanError('cette configuration demande des opérations destructives ici : ' + ', '.join(u.title for u in units if u.confirm))
+        refuser_creation(units)
+        _noter_laisses(units)
+        res = engine.apply(voulu, plan_hash(units), [], {}, f'{actor} (haute disponibilité)', interne=True, sans_retrait=True)
+        if res.get('result') != 'applied':
+            raise PlanError(f'configuration non appliquée : {res.get("error")}')
+    except BaseException:
+        with engine.LOCK:
+            if read(engine.APPLIED) == neuf:            # une application faite entre-temps n'est jamais écrasée
+                write_atomic(engine.APPLIED, texte, 0o600)
+        raise
+    hagen.fusionner_lignees(lui)
+    return status()
 
 
 def _recevoir_verif(b: dict) -> bool:
@@ -3090,31 +3284,46 @@ def _recevoir_ad(b: dict):
         identity.quitter_local(engine.applied())
 
 
-def _noms(d: DesiredState) -> set[str]:
-    return ({x.name for x in d.raids} | {x.name for x in d.zpools} | {x.name for x in d.volume_groups} |
-            {x.name for x in d.volumes} | {x.iqn for x in d.iscsi_targets} | {x.nqn for x in d.nvme_subsystems} |
-            {x.name for x in d.smb_shares} | {x.name for x in d.users} | {x.name for x in d.groups} |
-            {x.name for x in d.snapshot_policies})
+STOCKAGE_RETIRE = {'delete-volume': ('volumes',), 'delete-vg': ('volume_groups',), 'delete-pool': ('zpools', 'raids'),
+                   'oubli': ('volumes', 'volume_groups', 'zpools', 'raids')}
+
+
+def _non_confirmes(u, permis: set[str], comptes: set[str]) -> list[str]:
+    if u.domain in STOCKAGE_RETIRE:
+        return [x for x in u.confirm if not any(f'{g}:{x}' in permis for g in STOCKAGE_RETIRE[u.domain])]
+    return [x for x in u.confirm if x not in comptes]
 
 
 def appliquer_part(avant: DesiredState, actor: str) -> dict:
     """Actif / actif, nœud qui ne porte pas la configuration : applique la part locale de l'état reçu. Une opération
-    destructive n'est acceptée que pour un objet présent dans l'état précédent et retiré du nouveau (suppression
-    confirmée sur l'autre nœud) ; tout autre écart destructif bloque l'application (journal)."""
-    from . import engine
+    destructive sur du stockage n'est acceptée que s'il est dans la liste des suppressions confirmées reçue avec l'état (hagen.py) ; une
+    simple absence laisse l'objet tel quel. Comptes et groupes : retirés s'ils étaient dans l'état précédent et plus dans le nouveau."""
+    from . import engine, hagen
     from .plan import plan_hash
     desired = engine.applied()
     with engine.LOCK:
         units = engine.build_plan(desired, {})
-    retires = _noms(avant) - _noms(desired)
-    conf_ = sorted({x for u in units for x in u.confirm})
-    hors = [x for x in conf_ if x not in retires]
+    permis = hagen.a_retirer()
+    comptes = ({x.name for x in avant.users} | {x.name for x in avant.groups}) - ({x.name for x in desired.users} | {x.name for x in desired.groups})
+    sans = {}
+    if any(x for u in units for x in _non_confirmes(u, permis, comptes) if u.domain in STOCKAGE_RETIRE):
+        # présent sur les disques, absent de la configuration, sans suppression confirmée : laissé tel quel, le reste est appliqué
+        sans = {'sans_retrait': True}
+        with engine.LOCK:
+            units = engine.build_plan(desired, {}, **sans)
+        log(f'haute disponibilité : stockage inconnu de la configuration laissé tel quel : {", ".join(getattr(units, "inconnus", []))}')
+    hors = [x for u in units for x in _non_confirmes(u, permis, comptes)]
     if hors:
         log(f'haute disponibilité : part locale NON appliquée, opération destructive inattendue : {", ".join(hors)}')
         return {'result': 'refused', 'error': f'destructif inattendu : {", ".join(hors)}'}
+    hagen.noter_inconnus(getattr(units, 'inconnus', []))
     if not units:
+        if not sans:
+            hagen.retires()
         return {'result': 'applied', 'done': []}
-    res = engine.apply(desired, plan_hash(units), conf_, {}, actor, interne=True)
+    res = engine.apply(desired, plan_hash(units), sorted({x for u in units for x in u.confirm}), {}, actor, interne=True, **sans)
+    if res.get('result') == 'applied' and not sans:
+        hagen.retires()
     log(f'haute disponibilité : part locale appliquée ({res.get("result")})')
     return {k: res.get(k) for k in ('result', 'error', 'duration')}
 
@@ -3302,7 +3511,7 @@ def _liaison_ip_absente():
     run(['sysctl', '-q', '-w', 'net.ipv4.ip_nonlocal_bind=1', 'net.ipv6.ip_nonlocal_bind=1'], check=False, quiet=True)
 
 
-def promote(auto: bool = False, force: bool = False, actor: str = '?', res: str | None = None, tickle=None) -> dict:
+def promote(auto: bool = False, force: bool = False, actor: str = '?', res: str | None = None, tickle=None, inconnu: bool = False) -> dict:
     """Voir _promote. tickle : clients TCP que le pair servait (dernier battement), relancés par des accusés « tickle »
     une fois l'adresse posée ici (kstore.tickle). Chaque étape est aussi écrite dans le journal de kstore-agent avec son
     temps depuis le début (« promotion +2.31 s : ▶ Montage partage ») : mesure du délai de bascule (banc lot L)."""
@@ -3316,7 +3525,7 @@ def promote(auto: bool = False, force: bool = False, actor: str = '?', res: str 
             avant(m)
     sysrun.set_logger(trace)
     try:
-        return _promote(auto, force, actor, res, tickle)
+        return _promote(auto, force, actor, res, tickle, inconnu)
     finally:
         print(f'promotion : fin après {time.time() - t0:.2f} s', flush=True)
         sysrun.set_logger(avant)
@@ -3336,16 +3545,25 @@ def reprise(complete: bool) -> None:
 def _plan_reprise(engine, desired):
     """Plan de la reprise ; une lecture ratée juste après l'activation des volumes est refaite aussitôt, une fois."""
     try:
-        return engine.build_plan(desired, {})
+        return engine.build_plan(desired, {}, sans_retrait=True)
     except PlanError:
         raise
     except Exception as e:  # noqa: BLE001 - commande ou fichier illisible sur le moment
         log(f'haute disponibilité : relevé raté ({type(e).__name__} : {e}), refait')
         run(['udevadm', 'settle', '--timeout=10'], check=False, quiet=True)
-        return engine.build_plan(desired, {})
+        return engine.build_plan(desired, {}, sans_retrait=True)
 
 
-def _promote(auto: bool = False, force: bool = False, actor: str = '?', res: str | None = None, tickle=None) -> dict:
+def _noter_laisses(units):
+    """Prise de service avec une configuration qui ne connaît pas tout ce qui est sur les disques : rien n'est effacé, c'est signalé."""
+    from . import hagen
+    noms = getattr(units, 'inconnus', [])
+    if noms:
+        log(f'haute disponibilité : stockage inconnu de la configuration de ce nœud, laissé tel quel : {", ".join(noms)}')
+    hagen.noter_inconnus(noms)
+
+
+def _promote(auto: bool = False, force: bool = False, actor: str = '?', res: str | None = None, tickle=None, inconnu: bool = False) -> dict:
     """Le nœud devient actif : DRBD Primary, groupes activés, application de l'état désiré reçu (montages, partages,
     cibles), puis seulement IP flottante (posée et annoncée par ARP gratuit). Refusé si le pair est Primary ou si la
     copie locale n'est pas à jour.
@@ -3360,16 +3578,18 @@ def _promote(auto: bool = False, force: bool = False, actor: str = '?', res: str
     if not enabled():
         raise PlanError('haute disponibilité non configurée')
     if multi():
-        return _promote_aa(res, auto, force, actor, tickle)
+        return _promote_aa(res, auto, force, actor, tickle, inconnu)
     st = state()
     _refus_coupe(st)
     if st['maintenance'] and not force:
         raise PlanError('nœud en maintenance : en sortir d\'abord')
     d = drbd()
     _refus_choix(st, RES, d)
+    _refus_recul(st, RES, force)
     if not d.get('up'):
         run(['drbdadm', 'up', RES], check=False)
         d = drbd()
+    _tenir_inconnu(RES, d, inconnu)
     if d.get('peer_role') == 'Primary':
         raise PlanError('le pair est actif (DRBD Primary) : bascule refusée')
     if d.get('disk') != 'UpToDate' and not force:
@@ -3393,7 +3613,8 @@ def _promote(auto: bool = False, force: bool = False, actor: str = '?', res: str
         if any(u.confirm for u in units):
             raise PlanError('l\'état reçu demande des opérations destructives : application manuelle requise')
         refuser_creation(units)
-        res = engine.apply(desired, plan_hash(units), [], {}, f'{actor} (haute disponibilité)')
+        _noter_laisses(units)
+        res = engine.apply(desired, plan_hash(units), [], {}, f'{actor} (haute disponibilité)', interne=True, sans_retrait=True)
         if res.get('result') != 'applied':
             raise PlanError(f'reprise du service incomplète : {res.get("error")}')
         reprise(True)
@@ -3412,7 +3633,7 @@ def _promote(auto: bool = False, force: bool = False, actor: str = '?', res: str
     return status()
 
 
-def _promote_aa(r: str | None, auto: bool, force: bool, actor: str, tickle=None) -> dict:
+def _promote_aa(r: str | None, auto: bool, force: bool, actor: str, tickle=None, inconnu: bool = False) -> dict:
     """Actif / actif : ce nœud prend la ressource r (DRBD Primary, groupes, part locale de l'état, adresse IP de r en
     dernier, comme promote)."""
     from . import engine
@@ -3425,9 +3646,11 @@ def _promote_aa(r: str | None, auto: bool, force: bool, actor: str, tickle=None)
         raise PlanError('nœud en maintenance : en sortir d\'abord')
     d = drbd(r)
     _refus_choix(st, r, d)
+    _refus_recul(st, r, force)
     if not d.get('up'):
         run(['drbdadm', 'up', r], check=False)
         d = drbd(r)
+    _tenir_inconnu(r, d, inconnu)
     if d.get('peer_role') == 'Primary':
         raise PlanError(f'le pair détient {r} (DRBD Primary) : prise refusée')
     if d.get('disk') != 'UpToDate' and not force:
@@ -3457,7 +3680,8 @@ def _promote_aa(r: str | None, auto: bool, force: bool, actor: str, tickle=None)
             raise PlanError('l\'état reçu demande des opérations destructives ('
                             + ', '.join(u.title for u in units if u.confirm) + ') : application manuelle requise')
         refuser_creation(units)
-        res = engine.apply(desired, plan_hash(units), [], {}, f'{actor} (haute disponibilité)', interne=True)
+        _noter_laisses(units)
+        res = engine.apply(desired, plan_hash(units), [], {}, f'{actor} (haute disponibilité)', interne=True, sans_retrait=True)
         if res.get('result') != 'applied':
             raise PlanError(f'reprise du service incomplète : {res.get("error")}')
         ok = True
@@ -3477,14 +3701,19 @@ def _promote_aa(r: str | None, auto: bool, force: bool, actor: str, tickle=None)
     return status()
 
 
-def resolve_split(actor: str = '?', res: str | None = None) -> dict:
+def resolve_split(actor: str = '?', res: str | None = None, entier: bool = False) -> dict:
     """La copie de ce nœud est écartée et refaite depuis l'autre, qui a servi les clients (règle : kstore/bilan.py) ; s'il sert encore, il rend
-    d'abord la main. Réplication arrêtée avant : DRBD ne se reconnecte pas entre les deux gestes."""
+    d'abord la main. Réplication arrêtée avant : DRBD ne se reconnecte pas entre les deux gestes. entier : copie déclarée fausse partout
+    (drbdadm invalidate, accepté seulement sur une copie secondaire), tout est recopié."""
     r = _r(res if multi() else RES)
     log(f'haute disponibilité : copie locale de {r} écartée par {actor}, refaite depuis l\'autre nœud')
+    if entier and not drbd(r).get('up'):
+        _attacher_sans_connecter(r)
     run(['drbdadm', 'disconnect', r], check=False)
     if drbd(r).get('role') == 'Primary' or (not multi() and state()['role'] == 'active'):
         demote(False, actor, r)
+    if entier:
+        run(['drbdadm', 'invalidate', r])
     _oublier_choix(r)
     run(['drbdadm', 'connect', '--discard-my-data', r], check=False)
     return status()
@@ -3568,6 +3797,8 @@ def reconnect(res: str | None = None, discard: bool = False, actor: str = '?') -
         if r in (state().get('sb') or {}):
             log(f'haute disponibilité : {r}, réplication non reprise : choix de la copie à garder en attente')
             continue
+        if r in (state().get('recul') or {}):
+            continue                    # reliée par refaire()
         _oublier_choix(r)
         if discard and drbd(r).get('role') != 'Primary':
             log(f'haute disponibilité : réplication de {r} reprise par {actor}, copie locale écartée en cas de divergence')
@@ -3852,7 +4083,7 @@ def startup():
             elif drbd(r).get('cs') != 'StandAlone':
                 run(['drbdadm', 'disconnect', r], check=False)
             continue
-        if r in tenues:
+        if r in tenues or r in (state().get('recul') or {}):
             # a servi seul, ou servait à l'arrêt brutal : les deux copies sont comparées par le démon avant toute reconnexion
             if not drbd(r).get('up'):
                 _attacher_sans_connecter(r)

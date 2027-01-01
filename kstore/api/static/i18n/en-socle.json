@@ -80,6 +80,7 @@
 "demande": "requested",
 "demandé": "requested",
 "dernier contrôle d'intégrité en échec": "last integrity check failed",
+"des sessions SSH restent ouvertes": "SSH sessions are still open",
 "différente de l'empreinte servie": "different from the served hash",
 "disque : /dev/sdX, /dev/vdX ou /dev/nvmeXnY": "disk: /dev/sdX, /dev/vdX or /dev/nvmeXnY",
 "disque de données": "data disk",
@@ -240,6 +241,7 @@
 "services de l'appli non arrêtés": "application services not stopped",
 "services de la nouvelle version non démarrés": "services of the new version not started",
 "servie par dm-verity, empreinte attendue": "served by dm-verity, expected hash",
+"sessions de root non contrôlées : groupes de contrôle illisibles": "root sessions not checked: control groups unreadable",
 "seuls des fichiers de l'appli changent": "only application files change",
 "signature des empreintes publiées": "signature of the published hashes",
 "socle immuable absent de cette machine": "immutable base missing from this machine",
@@ -328,8 +330,16 @@
 "system access not opened: {1}"
 ],
 [
+"accès système ouvert par mot de passe de l'appliance confirmé, nom transmis par l'application : ([\\s\\S]*?) : ([\\s\\S]*?), jusqu'à ([\\s\\S]*?)",
+"system access opened by appliance password confirmed, name given by the application: {1}: {2}, until {3}"
+],
+[
 "accès système ouvert par ([\\s\\S]*?) : ([\\s\\S]*?), jusqu'à ([\\s\\S]*?)",
 "system access opened by {1}: {2}, until {3}"
+],
+[
+"accès système pas entièrement fermé : ([\\s\\S]*?) ; redémarrer la machine",
+"system access not fully closed: {1}; restart the machine"
 ],
 [
 "action inconnue : ([\\s\\S]*?)",
@@ -374,6 +384,10 @@
 [
 "aucune entrée de démarrage ([\\s\\S]*?)",
 "no boot entry {1}"
+],
+[
+"auteur non vérifié \\(([\\s\\S]*?)\\)",
+"unverified author ({1})"
 ],
 [
 "bascule refusée : la paire ([\\s\\S]*?) n'est pas dans la liste des paires validées",
@@ -706,6 +720,10 @@
 [
 "mot de passe de l'appliance : ([\\s\\S]*?) à ([\\s\\S]*?) caractères, sur une ligne",
 "appliance password: {1} to {2} characters, on one line"
+],
+[
+"mot de passe de l'appliance confirmé, nom transmis par l'application : ([\\s\\S]*?)",
+"appliance password confirmed, name given by the application: {1}"
 ],
 [
 "mot de passe root : ([\\s\\S]*?) à ([\\s\\S]*?) caractères, sur une ligne",
@@ -1118,6 +1136,10 @@
 [
 "([\\s\\S]*?) partitions ([\\s\\S]*?)-CONF trouvées : ne laisser branché que le disque de la machine à dépanner",
 "{1} partitions {2}-CONF found: leave only the disk of the machine to repair connected"
+],
+[
+"([\\s\\S]*?) processus de sessions root encore en marche",
+"{1} root session process(es) still running"
 ],
 [
 "([\\s\\S]*?) s'arrête en erreur",

@@ -87,7 +87,7 @@
      "type": "string"
     },
     "password_hash": {
-     "pattern": "^scrypt\\$15\\$8\\$1\\$[A-Za-z0-9+/]{22}==\\$[A-Za-z0-9+/]{43}=$",
+     "pattern": "^scrypt\\$15\\$8\\$[13]\\$[A-Za-z0-9+/]{22}==\\$[A-Za-z0-9+/]{43}=$",
      "title": "Password Hash",
      "type": "string"
     }
@@ -466,8 +466,11 @@
    "additionalProperties": false,
    "properties": {
     "kdf": {
-     "const": "scrypt-n15-r8-p1",
-     "default": "scrypt-n15-r8-p1",
+     "default": "scrypt-n15-r8-p3",
+     "enum": [
+      "scrypt-n15-r8-p1",
+      "scrypt-n15-r8-p3"
+     ],
      "title": "Kdf",
      "type": "string"
     },

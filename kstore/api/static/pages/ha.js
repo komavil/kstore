@@ -616,7 +616,8 @@
   }[raison] || K.t('adresse de stockage non reconnue'));
 
   // jugement du réseau de stockage (kstore/juge.py) : qui en est coupé, et pourquoi le service a basculé ou non
-  const jugement = (d) => {
+  const jugement = (d, a) => {
+    if (Object.keys(a.sb || {}).length) return ['ko', 'Choix de la copie en attente', 'La réplication ne reprend pas avant ce choix.'];
     const v = Object.values((d.stockage || {}).noeuds || {}).find((x) => x.jugement);
     if (!v) return null;
     const n = { n: v.noeud };
@@ -773,7 +774,7 @@
       : etat === 'maint'
         ? ['warn', K.t('Maintenance de {n}', { n: souci.nom }), K.t('{a} sert l\'adresse {ip} et retient ce qui change ; au retour de {s}, seules les données modifiées lui sont recopiées.',
           { a: actif.nom, ip: vip, s: souci.nom })]
-        : jugement(d) ? jugement(d)
+        : jugement(d, a) ? jugement(d, a)
         : cpEtat === 'ko' ? ['warn', 'Réplication coupée', K.t('{a} sert l\'adresse {ip} et retient ce qui change ; {s} n\'est plus à jour et ne peut pas prendre le relais tant que la réplication n\'est pas revenue (resynchronisation automatique au retour).',
           { a: actif.nom, ip: vip, s: secours.nom })]
         : hbEtat === 'partiel' ? ['warn', 'Chemin de surveillance coupé', K.t('Coupé : {y}. Les deux serveurs se voient encore ({x}) : aucune bascule. Rétablir le réseau coupé.', { x: ch.vus, y: ch.coupes })]
@@ -873,7 +874,7 @@
       : o.etat === 'maint'
         ? ['warn', K.t('Maintenance de {n}', { n: o.souci.nom }), K.t('{o} sert {r}. Au retour de {n}, seules les données modifiées lui sont recopiées, puis ses données lui reviennent toutes seules.',
           { o: (o.souci === moi ? lui : moi).nom, r: sert(o.souci === moi ? lui : moi).join(' ' + K.t('et') + ' '), n: o.souci.nom })]
-        : jugement(d) ? jugement(d)
+        : jugement(d, a) ? jugement(d, a)
         : !toutCopie ? ['warn', 'Réplication coupée', K.t('Chaque nœud garde ce qu\'il sert (A → {a}, B → {b}) et retient ce qui change ; le témoin empêche tout vol de données tant que les deux nœuds sont vivants. Resynchronisation automatique au retour du lien.',
           { a: qui('kha'), b: qui('khb') })]
         : !tmMoi || !tmLui ? ['warn', 'Témoin injoignable', K.t('Rien ne bouge : A → {a}, B → {b}. Sans témoin, une panne d\'un nœud ne serait pas reprise automatiquement.', { a: qui('kha'), b: qui('khb') })]
@@ -975,7 +976,7 @@
       : morts.length ? ['ko', K.t('{n} injoignable', { n: morts[0].nom }), K.t('Plus de nouvelles de {n} par aucun chemin ({l}).', { n: morts[0].nom, l: chemins(d, morts[0].nom, seen[morts[0].nom]).coupes }) + ' '
         + K.t('Les deux autres nœuds ont la majorité : son voisin reprend ses données s\'il en a la copie à jour.') + ' ' + qui + '.']
       : maints.length ? ['warn', K.t('Maintenance de {n}', { n: maints.map((n) => n.nom).join(' ' + K.t('et') + ' ') }), K.t('Ses données sont servies par son voisin. Au retour, seules les données modifiées lui sont recopiées, puis ses données lui reviennent toutes seules.') + ' ' + qui + '.']
-      : jugement(d) ? jugement(d)
+      : jugement(d, a) ? jugement(d, a)
       : cp3.length ? ['warn', K.t('Copie coupée : {l}', { l: cp3.join(', ') }), K.t('Chaque nœud garde ce qu\'il sert ({q}) et retient ce qui change ; resynchronisation automatique au retour du lien.', { q: qui })]
       : sync3.length ? ['warn', K.t('Resynchronisation {p}', { p: sync3.join(', ') }), K.t('Les copies se remettent à jour ; tant qu\'une copie n\'est pas à jour, son nœud ne peut pas reprendre ces données.') + ' ' + qui + '.']
       : ['ok', 'Tout va bien', K.t('Chaque nœud sert ses données ({l}). Chaque écriture est copiée sur le nœud voisin avant d\'être confirmée ; les trois se surveillent.',
@@ -1767,26 +1768,71 @@
   /* Bascule automatique impossible : démon de haute disponibilité muet ici ou sur un autre nœud (hors arrêt voulu, jugé par le moteur). */
   /* Les deux nœuds ont pu recevoir des écritures pendant une coupure : rien n'est écarté d'office, l'administrateur choisit la copie. */
   function noteCopies(el, a) {
-    const servi = { oui: 'a servi des clients', non: 'n\'a servi aucun client', doute: 'a peut-être servi des clients' };
+    const servi = { oui: 'servis', non: 'aucun', doute: 'peut-être servis' };
     for (const [r, x] of Object.entries(a.sb || {})) {
       const noms = Object.keys(x.copies || {});
       const quoi = K.t('Données {l}', { l: ({ kha: 'A', khb: 'B', khc: 'C' })[r] || r });
-      const lignes = noms.map((n) => Object.assign({ n }, x.copies[n]));
+      const ecrit = (c) => (c.kib == null ? '—' : K.bytes(c.kib * 1024));
+      const bloc = (n) => {
+        const c = x.copies[n], m = noms.find((y) => y !== n), perdue = x.copies[m] || {};
+        return h('div', { class: 'copie' }, h('b', {}, n),
+          K.kv([['A servi seul', quand(c.de) + ' → ' + (c.de && !c.a ? K.t('maintenant') : quand(c.a))], ['Clients', K.t(servi[c.clients] || '—')], ['Volume écrit', ecrit(c)]]),
+          K.can('admin') ? K.btn(K.t('Garder {n}, perdre {a}', { n, a: m }), () => K.confirmDanger(K.t('Garder la copie de {n}', { n }),
+            h('div', { class: 'choix-msg' }, h('p', {}, h('b', {}, K.t('Copie perdue : {a}', { a: m }))),
+              h('p', {}, K.t('Ses écritures pendant la coupure sont effacées ({v}). Copier d\'abord les fichiers utiles.', { v: ecrit(perdue) })),
+              h('p', {}, K.t('Copie gardée : {n}', { n }))), n,
+            async (saisi, totp) => { await K.post('/api/ha/copie', { res: r, garder: n, confirmer: saisi, totp: totp || undefined }); K.refresh(); }), 'btn-danger btn-sm') : null);
+      };
       el.append(K.card(K.t('Choisir la copie à garder') + (a.mode === 'ap' ? '' : ' — ' + quoi), h('div', {},
-        h('p', {}, K.t('Les deux nœuds ont pu recevoir des écritures pendant la coupure. Aucune copie n\'a été écartée ; la réplication est arrêtée jusqu\'au choix.')),
-        K.table([{ label: 'Nœud', render: (c) => h('b', {}, c.n) },
-          { label: 'A écrit seul du', render: (c) => quand(c.de) }, { label: 'au', render: (c) => (c.de && !c.a ? K.t('maintenant') : quand(c.a)) },
-          { label: 'Clients', render: (c) => K.t(servi[c.clients] || '—') },
-          { label: 'Volume écrit', render: (c) => (c.kib == null ? '—' : K.bytes(c.kib * 1024)) },
-          { label: '', render: (c) => (K.can('admin') ? K.btn(K.t('Garder la copie de {n}', { n: c.n }), () => K.confirmDanger(K.t('Garder la copie de {n}', { n: c.n }),
-            K.t('La copie de {a} est effacée et refaite depuis {n} : les écritures reçues seulement par {a} sont perdues. Faire une sauvegarde des fichiers utiles avant.', { n: c.n, a: noms.filter((y) => y !== c.n).join(', ') }), c.n,
-            async (saisi, totp) => { await K.post('/api/ha/copie', { res: r, garder: c.n, confirmer: saisi, totp: totp || undefined }); K.refresh(); }), 'btn-danger btn-sm') : null) }], lignes, { compact: true })),
-      null, 'triangle-alert'));
+        h('p', {}, K.t('Les deux nœuds ont pu écrire pendant la coupure. Rien n\'est effacé avant votre choix ; la réplication attend.')),
+        h('div', { class: 'copies' }, noms.map(bloc))), null, 'triangle-alert'));
+    }
+  }
+
+  /* Prise de service forcée : la configuration employée et ce qu'elle ne connaît pas, avant la confirmation. */
+  async function forcer(titre, arretes, noeud) {
+    const p = await K.get('/api/ha/force');
+    const noms = (l) => l.map((x) => K.t(x.nom) + ' (' + x.noeud + ')').join(', ');
+    const sans = (p.absents || []).map((x) => x.nom);
+    K.confirmDanger(titre, h('div', { class: 'choix-msg' },
+      h('p', {}, h('b', {}, K.t('Seulement si {p} ne sert plus.', { p: arretes }))),
+      h('p', {}, K.t('Ses dernières écritures peuvent manquer ici.')),
+      K.kv([['Configuration', p.gen ? K.t('n° {n} du {d}', { n: p.gen.n, d: quand(p.gen.t) }) : K.t('sans numéro')],
+        ['Volumes servis', p.volumes.join(', ') || K.t('aucun')],
+        sans.length ? [h('b', {}, 'Non servis'), h('b', {}, noms(p.absents))] : null,
+        (p.repris || []).length ? ['Repris d\'abord', noms(p.repris)] : null,
+        (p.plus_recents || []).length ? ['Plus récent ailleurs', p.plus_recents.map((x) => K.t('{p} : n° {n}', { p: x.noeud, n: x.n })).join(', ')] : null,
+        (p.muets || []).length ? ['Sans réponse', p.muets.join(', ')] : null]),
+      sans.length ? h('p', {}, K.t('Les volumes non servis ne sont pas effacés.')) : null,
+      (p.muets || []).length ? h('p', {}, K.t('Un volume créé récemment peut manquer à cette liste.')) : null), noeud,
+    async (_n, totp) => { await K.post('/api/ha/force', { totp: totp || undefined, sans }); K.refresh(); });
+  }
+
+  /* Un nœud refuse la configuration en service (plus ancienne, ou un volume y manque sans suppression confirmée) : l'administrateur choisit. */
+  const RAISONS_CONFIG = { ancien: 'La configuration en service est plus ancienne que la sienne.', perte: 'La configuration en service ne contient plus tout son stockage.',
+    sans_numero: 'La configuration en service vient d\'une ancienne version et ne contient plus tout son stockage.', incomplet: 'Il manque des fichiers à la configuration en service.' };
+  function noteConfig(el, a, d) {
+    for (const [n, r] of Object.entries(d.config || {})) {
+      const l = (r.pertes || []).map((x) => K.t(x)).join(', ');
+      const choix = (choixFait, titre, lignes, kind) => K.btn(titre, () => K.confirmDanger(titre, h('div', { class: 'choix-msg' }, lignes.map((x) => h('p', {}, x))), n, async (saisi, totp) => {
+        await K.post('/api/ha/config', { noeud: n, choix: choixFait, cles: r.cles || [], confirmer: saisi, totp: totp || undefined }); K.refresh(); }), kind + ' btn-sm');
+      el.append(K.card(K.t('Configuration refusée par {n}', { n }), h('div', { class: 'form' },
+        K.note(K.t(RAISONS_CONFIG[r.motif] || '') + ' ' + K.t('Rien n\'est effacé avant votre choix.'), 'danger'),
+        K.kv([l ? ['Stockage en jeu', l + (r.tronque ? '…' : '')] : null, (r.manque || []).length ? ['Fichiers manquants', r.manque.map((x) => K.t(x)).join(', ')] : null,
+          r.ici ? [K.t('Configuration de {n}', { n }), K.t('n° {n} du {d}', { n: r.ici.n, d: quand(r.ici.t) })] : null,
+          ['Configuration en service', r.n ? K.t('n° {n} du {d}', { n: r.n, d: quand(r.date) }) : K.t('sans numéro')]]),
+        r.tronque ? K.note(K.t('Liste trop longue : choisir depuis la page de {n}.', { n })) : K.can('admin') ? h('div', { class: 'btn-row' },
+          choix('garder', K.t('Garder celle de {n}', { n }), [K.t('Le cluster reprend la configuration de {n}.', { n }), K.t('Aucun volume n\'est effacé.')], 'btn-primary'),
+          choix('accepter', K.t('Prendre celle en service'), !l ? [h('b', {}, K.t('Perdu : les derniers réglages faits sur {n}.', { n })), K.t('Aucun volume n\'est effacé.')]
+            : a.mode === 'ap' ? [h('b', {}, K.t('Plus servi : {l}', { l })), K.t('Les données restent sur le disque.')]
+              : [h('b', {}, K.t('Données effacées : {l}', { l })), K.t('Copier d\'abord les fichiers utiles.')], 'btn-danger')) : null), null, 'triangle-alert'));
     }
   }
 
   function noteBascule(el, a, d) {
     noteCopies(el, a);
+    noteConfig(el, a, d);
+    if ((a.etat_inconnus || []).length) el.append(K.note(K.t('Sur les disques, mais hors de la configuration : {l}. Rien n\'est effacé. Ne pas confirmer sa suppression sans vérifier l\'autre nœud ou une sauvegarde.', { l: a.etat_inconnus.join(', ') }), 'danger'));
     const b = a.bascule || {};
     const ou = d.error || b.local === false ? K.t('ce nœud') : (b.muets || []).join(', ');
     if (!ou) return;
@@ -1994,9 +2040,8 @@
         // « Forcer » seulement pour une ressource de ce nœud que personne ne sert (dernier nœud gelé, démarrage seul)
         const servie = (r) => (a.ressources[r] || {}).role === 'active' || Object.entries(d.peers || {}).some(([n, p]) => (d.peers_alive || {})[n] && ((p.res || {})[r] || {}).role === 'active');
         const libres = Object.keys(a.ressources || {}).filter((r) => !servie(r));
-        if (admin && morts.length && libres.length && !a.coupe_lien && !a.coupe_repl) actions.push(K.btn('Forcer l\'activation', () => K.confirmDanger(K.t('Forcer {n} à servir {r}', { n: a.node, r: libres.map((r) => ({ kha: 'A', khb: 'B', khc: 'C' })[r]).join(' ' + K.t('et') + ' ') }),
-          K.t(morts.length > 1 ? 'À n\'utiliser que si {n} sont réellement arrêtés : sinon deux nœuds serviraient des données divergentes.' : 'À n\'utiliser que si {n} est réellement arrêté : sinon deux nœuds serviraient des données divergentes.', { n: morts.join(' ' + K.t('et') + ' ') }), a.node,
-          async (_n, totp) => { await K.post('/api/ha/force', { totp: totp || undefined }); K.refresh(); }), 'btn-danger', {}, 'power'));
+        if (admin && morts.length && libres.length && !a.coupe_lien && !a.coupe_repl) actions.push(K.btn('Forcer l\'activation', () => forcer(K.t('Forcer {n} à servir {r}', { n: a.node, r: libres.map((r) => ({ kha: 'A', khb: 'B', khc: 'C' })[r]).join(' ' + K.t('et') + ' ') }),
+          morts.join(' ' + K.t('et') + ' '), a.node), 'btn-danger', {}, 'power'));
         if (admin) actions.push(K.btn('Modifier le réseau', async () => {
           const net = await K.get('/api/network');
           setupWizard([], net.interfaces, a);
@@ -2029,14 +2074,12 @@
       if (admin && aa) {
         // actif / actif : chacun sert ses données ; maintenance = rendre ce qu'il sert à l'autre, pas de « Basculer »
         const libres = Object.keys(a.ressources || {}).filter((r) => a.ressources[r].role !== 'active');
-        if (!d.peer_alive && !pairCoupe && !coupeIci && libres.length) actions.push(K.btn('Forcer l\'activation', () => K.confirmDanger(K.t('Forcer {n} à servir {r}', { n: a.node, r: libres.map((r) => NOM_RES[r]).join(' ' + K.t('et') + ' ') }),
-          K.t('À n\'utiliser que si {p} est réellement arrêté : sinon les deux nœuds serviraient des données divergentes.', { p: a.peer }), a.node,
-          async (_n, totp) => { await K.post('/api/ha/force', { totp: totp || undefined }); K.refresh(); }), 'btn-danger', {}, 'power'));
+        if (!d.peer_alive && !pairCoupe && !coupeIci && libres.length) actions.push(K.btn('Forcer l\'activation', () => forcer(K.t('Forcer {n} à servir {r}', { n: a.node, r: libres.map((r) => NOM_RES[r]).join(' ' + K.t('et') + ' ') }),
+          a.peer, a.node), 'btn-danger', {}, 'power'));
       }
       if (admin && !aa && a.role === 'passive') {
-        if (!d.peer_alive && !pairCoupe && !coupeIci) actions.push(K.btn('Forcer l\'activation', () => K.confirmDanger(K.t('Forcer l\'activation de {n}', { n: a.node }),
-          K.t('À n\'utiliser que si {p} est réellement arrêté : sinon les deux nœuds serviraient des données divergentes.', { p: a.peer }), a.node,
-          async (_n, totp) => { await K.post('/api/ha/force', { totp: totp || undefined }); K.refresh(); }), 'btn-danger', {}, 'power'));
+        if (!d.peer_alive && !pairCoupe && !coupeIci) actions.push(K.btn('Forcer l\'activation', () => forcer(K.t('Forcer l\'activation de {n}', { n: a.node }),
+          a.peer, a.node), 'btn-danger', {}, 'power'));
       }
       if (admin) actions.push(K.btn('Modifier le réseau', async () => {
         const net = await K.get('/api/network');

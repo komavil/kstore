@@ -33,7 +33,7 @@ from .schema import DesiredState, BYID, NOM, NOM_COMPTE, SECRET_REF
 FORMAT = 'kstore-config'
 VERSION = 1
 AAD = b'kstore-config-file-1'
-KDF = 'scrypt-n15-r8-p1'
+KDF = 'scrypt-n15-r8-p3'
 CIPHER = 'AES-256-GCM'
 
 HOSTNAME = r'^[a-z][a-z0-9-]{0,14}$'                 # limite NetBIOS (15) ; même règle que agent/system.py
@@ -41,7 +41,7 @@ TZ = r'^[A-Za-z]+(?:/[A-Za-z0-9_+-]+){0,2}$'
 NTP = r'^[a-z0-9]([a-z0-9.-]{0,250})$'
 IFNAME = r'^[a-z][a-z0-9.]{1,14}$'
 ADMIN = r'^[a-z][a-z0-9_-]{2,31}$'
-SCRYPT_HASH = r'^scrypt\$15\$8\$1\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=$'
+SCRYPT_HASH = r'^scrypt\$15\$8\$[13]\$[A-Za-z0-9+/]{22}==\$[A-Za-z0-9+/]{43}=$'
 CRYPT_HASH = r'^\$(?:6|y|5)\$[./A-Za-z0-9$=,]{8,200}$'   # mot de passe console (sha512-crypt / yescrypt)
 KEYMAP = r'^[a-z]{2,3}(?:\([a-z0-9_]{1,20}\))?$'
 REALM = r'^[a-z0-9]([a-z0-9-]{0,62}\.)+[a-z]{2,63}$'      # mêmes règles que agent/identity.py
@@ -487,7 +487,7 @@ class Ha(M):
 
 # --------------------------------------------------------------------------------------------- secrets
 class EncryptedSecrets(M):
-    kdf: Literal['scrypt-n15-r8-p1'] = KDF
+    kdf: Literal['scrypt-n15-r8-p1', 'scrypt-n15-r8-p3'] = KDF
     cipher: Literal['AES-256-GCM'] = CIPHER
     salt: str = Field(pattern=B64, min_length=24, max_length=24)
     nonce: str = Field(pattern=B64, min_length=16, max_length=16)
@@ -660,8 +660,8 @@ def dump_yaml(cfg: KstoreConfig | dict) -> str:
 
 
 # --------------------------------------------------------------------------------------------- chiffrement
-def _key(passphrase: str, salt: bytes) -> bytes:
-    return hashlib.scrypt(passphrase.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 << 20, dklen=32)
+def _key(passphrase: str, salt: bytes, kdf: str = KDF) -> bytes:
+    return hashlib.scrypt(passphrase.encode(), salt=salt, n=2 ** 15, r=8, p=int(kdf[-1]), maxmem=64 << 20, dklen=32)
 
 
 def encrypt_secrets(sec: Secrets, passphrase: str, salt: bytes | None = None, nonce: bytes | None = None) -> EncryptedSecrets:
@@ -684,7 +684,7 @@ def decrypt_secrets(enc: EncryptedSecrets | None, passphrase: str | None) -> Sec
     if not passphrase:
         raise ConfigError('ce fichier contient des secrets chiffrés : phrase de passe requise')
     try:
-        raw = AESGCM(_key(passphrase, base64.b64decode(enc.salt))).decrypt(base64.b64decode(enc.nonce),
+        raw = AESGCM(_key(passphrase, base64.b64decode(enc.salt), enc.kdf)).decrypt(base64.b64decode(enc.nonce),
                                                                           base64.b64decode(enc.ct), AAD)
     except Exception:
         raise ConfigError('phrase de passe incorrecte ou secrets altérés') from None

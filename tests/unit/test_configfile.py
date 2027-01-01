@@ -58,12 +58,13 @@ def test_secrets_aller_retour():
 
 
 def test_vecteur_chiffrement():
-    """Vecteur fixe : le plugin vCenter chiffre de la même façon."""
+    """Vecteurs fixes : « secrets » (p=1, écrit par le plugin vCenter et les anciens kstore) se relit, « secrets_p3 » est ce que kstore écrit."""
     s = cf.Secrets(ad_password='Motdepasse1!')
     enc = cf.encrypt_secrets(s, 'phrase-de-passe-longue', salt=b'\x01' * 16, nonce=b'\x02' * 12)
     v = json.loads((RACINE / 'tests' / 'config-corpus' / 'vecteur-secrets.json').read_text())
-    assert enc.model_dump() == v['secrets']
-    assert cf.decrypt_secrets(cf.EncryptedSecrets(**v['secrets']), v['passphrase']) == s
+    assert enc.model_dump() == v['secrets_p3']
+    for k in ('secrets', 'secrets_p3'):
+        assert cf.decrypt_secrets(cf.EncryptedSecrets(**v[k]), v['passphrase']) == s
 
 
 def test_management_vers_full():
@@ -148,3 +149,38 @@ def test_oidc_autorite_privee(tmp_path):
             poser = staticmethod(lambda cle, v: vu.update({cle: v}))
     administration.poser_oidc_fichier(A, o.model_dump(), None)
     assert vu['oidc']['ca_pem'] == pem.strip() and vu['efface'] == 'oidc-client-secret'
+
+
+def test_scrypt_des_deux_formats():
+    """Empreintes et secrets d'avant (p=1) encore lus ; un fichier neuf est chiffré avec p=3."""
+    import base64
+    import hashlib
+    import json
+    import re
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from ksocle.admin.acces import hacher
+    from kstore import appbackup, configfile as cf
+    b = lambda x: base64.b64encode(x).decode()  # noqa: E731
+    for h in (hacher('motdepasse-essai-12'), 'scrypt$15$8$1$' + b(b's' * 16) + '$' + b(b'h' * 32)):
+        assert re.fullmatch(cf.SCRYPT_HASH, h) and appbackup._empreinte_valide(h)
+    s, sel, nonce, phrase = cf.Secrets(admin_totp='A' * 32), b's' * 16, b'n' * 12, 'phrase de passe longue'
+    e = cf.encrypt_secrets(s, phrase)
+    assert e.kdf == 'scrypt-n15-r8-p3' and cf.decrypt_secrets(e, phrase) == s
+    cle = hashlib.scrypt(phrase.encode(), salt=sel, n=2 ** 15, r=8, p=1, maxmem=64 << 20, dklen=32)
+    e = cf.EncryptedSecrets(kdf='scrypt-n15-r8-p1', salt=b(sel), nonce=b(nonce), ct=b(AESGCM(cle).encrypt(
+        nonce, json.dumps(s.model_dump(mode='json', exclude_none=True)).encode(), cf.AAD)))
+    assert cf.decrypt_secrets(e, phrase) == s
+
+
+def test_service_lance_par_ksocle(monkeypatch):
+    """Arrêt sans attendre une page web ouverte (ksocle.serveur)."""
+    import types
+    import ksocle.serveur
+    import uvicorn
+    from kstore.api import main
+    vu = []
+    monkeypatch.setattr(main, 'creer', lambda: 'appli')
+    monkeypatch.setattr(uvicorn, 'Config', lambda app, **k: types.SimpleNamespace(app=app, load=lambda: None, ssl='ssl'))
+    monkeypatch.setattr(ksocle.serveur, 'Serveur', lambda c: types.SimpleNamespace(run=lambda: vu.append(c.app)))
+    main.run()
+    assert vu == ['appli']

@@ -11,7 +11,7 @@ conduite que Synology High Availability (« split-brain » : attente du choix) e
 
 Chaque nœud tient, par ressource, le bilan de sa période seul (écritures non répliquées), sur disque et dans ses battements :
   de     : depuis quand il écrit seul ;  a : jusqu'à quand (None : encore) ;
-  clients: « oui » (le réseau de stockage répondait), « non » (coupé dès le début), « doute » ;
+  clients: « oui » (le réseau de stockage répondait), « non » (prouvé, voir suite), « doute » (tout le reste) ;
   seul   : DRBD a des écritures inconnues de l'autre copie (identifiant « bitmap » non nul) ;  kib : leur volume.
 """
 from __future__ import annotations
@@ -31,7 +31,7 @@ ARRET_DEFAUT = 5.0  # s : temps d'arrêt compté tant que l'autre nœud n'en a m
 ARRET_BORNES = (2.0, 10.0)      # au-delà, l'arrêt est forcé (kstore/agent/ha.py, ARRET_LIMITE) et l'adresse est déjà rejetée
 RETOUR_ST = 5       # s : réseau de stockage revenu et stable avant de servir de nouveau
 ATTENTE_MUET = 30   # s : passif isolé, autre nœud toujours muet : délai avant de reprendre (l'autre a eu le temps de prendre)
-CONSTAT = 6         # s : délai pour établir que le stockage était coupé dès le début ; au-delà, doute
+HORLOGE = 0.5       # s : au-delà, l'heure de la machine a changé depuis le dernier relevé : ses heures ne prouvent plus rien
 GEL = 5             # s sans que ce nœud ait tourné (VM suspendue, saut d'horloge) : l'autre a pu prendre
 MAUVAIS = ('coupe', 'muet')
 MSG_PASSIF = ('{r} : ce nœud a perdu la réplication et le réseau de stockage, il s\'est mis en passif ; il reprendra ou se resynchronisera au retour '
@@ -40,18 +40,20 @@ MSG_COPIES = ('{r} : les deux nœuds ont pu recevoir des écritures pendant la c
               'Choisir la copie à garder')
 
 
-def suite(b: dict | None, t: float, st: str, st_vu: float, st_mesure: float) -> dict:
+def suite(b: dict | None, t: float, st: str, st_vu: float, st_mesure: float, preuve: bool = False, relie: float = 0.0) -> dict:
     """Bilan d'un nœud qui sert avec la réplication coupée, au tour t (pur). st : son réseau de stockage maintenant ; st_vu : dernier battement
-    reçu par ce réseau ; st_mesure : heure de la dernière interrogation des voisins."""
+    reçu par ce réseau ; st_mesure : heure de la dernière interrogation des voisins ; relie : dernière fois que la réplication a été vue en état.
+
+    preuve : aucune écriture faite seul n'a pu être confirmée à un client (preuve_de). Sans elle, jamais « non » : entre la perte de la
+    réplication et celle du stockage, même d'une seconde, des clients ont pu recevoir la confirmation d'écritures que l'autre copie n'a pas."""
     if b is None or b.get('a'):                 # nouvelle période ; une période d'avant non résolue compte toujours
         b = {'de': (b or {}).get('de') or t, 'du': t, 'a': None, 'clients': (b or {}).get('clients') or '?'}
     c, du = b['clients'], b.get('du') or b['de']
-    if st_vu > du + 1 or (st == 'ok' and st_mesure > du):
+    depuis = min(du, relie or du)
+    if not preuve and (st_vu > depuis or (st == 'ok' and st_mesure > depuis)):
         c = 'oui'
-    elif st in MAUVAIS and c == '?':
-        c = 'non' if t - du <= CONSTAT else 'doute'
-    elif (st == 'indecis' and c in ('?', 'non')) or (c == '?' and t - du > CONSTAT):
-        c = 'doute'
+    elif c in ('?', 'non'):
+        c = 'non' if preuve else 'doute'
     return dict(b, clients=c)
 
 
@@ -157,6 +159,8 @@ class Bilans:
     bilans: dict = {}
     bilans_ecrits = ('', 0.0)
     iso: dict = {}                  # ressource → depuis quand réplication et stockage sont coupés tous les deux
+    relies: dict = {}               # ressource → (heure, horloge monotone) de la dernière fois que la réplication a été vue en état
+    preuves: dict = {}              # ressource → porteuse du stockage déjà absente à ce moment-là : son compteur de changements, sinon None
     st_sain = 0.0                   # depuis quand le réseau de stockage n'est plus coupé
     figee: dict = {}                # machine figée puis réveillée : {'t', 'res'} à vérifier avant de servir de nouveau
     prend: tuple[str, ...] = ()     # ressources que ce nœud est en train de prendre (annoncé)
@@ -176,6 +180,50 @@ class Bilans:
         """Actif / actif et 3 nœuds : les écritures sont gelées à la coupure (kstore.fence) et ne reprennent, acquittées, que si l'autre nœud ou
         le témoin a répondu depuis."""
         return True
+
+    def acquitte(self, r: str, relie: float) -> bool:
+        """Des écritures faites seul ont pu être confirmées à des clients depuis la coupure : voix, ou autre nœud noté en maintenance coupée
+        (kstore.fence rend alors les écritures sans attendre personne). Machine figée puis réveillée : l'adresse est retirée, aucune."""
+        return r not in (self.figee.get('res') or ()) and (self.partenaire_de(r) in ((self.local or {}).get('pairs_coupes') or []) or self.voix(r, relie))
+
+    # ------------------------------------------------------------------ preuve qu'aucun client n'a été servi seul
+    def porteuse_st(self) -> tuple[bool, int] | None:
+        """(porteuse présente, compteur de ses changements tenu par le noyau) de la carte de stockage ; illisible : None."""
+        try:
+            d = f'/sys/class/net/{self.c["iface"]}'
+            with open(f'{d}/carrier_changes') as fh:
+                n = int(fh.read())
+            with open(f'{d}/carrier') as fh:
+                return fh.read().strip() != '0', n
+        except (OSError, ValueError, KeyError):
+            return None
+
+    def connexions(self) -> dict[str, str]:
+        """État de la réplication de chaque ressource, lu à l'instant dans /proc/drbd."""
+        from . import had
+        return {r: d['cs'] for r, d in had.drbd_brut().items() if d.get('cs')}
+
+    def relever_liaisons(self):
+        """Deux fois par seconde : la porteuse du stockage, PUIS la réplication. Porteuse absente alors que la réplication est encore en état :
+        tout ce qui suivra sera écrit sans client, tant que le compteur du noyau ne bouge pas. Heures relevées avant la lecture."""
+        t, m, avant = time.time(), time.monotonic(), self.porteuse_st()
+        for r, cs in self.connexions().items():
+            if cs not in HORS:
+                self.relies = {**self.relies, r: (t, m)}
+                self.preuves = {**self.preuves, r: avant[1] if avant and not avant[0] else None}
+
+    def relie_a(self, r: str) -> float:
+        """Heure où la réplication de r a été vue en état pour la dernière fois ; 0 : inconnue, ou heure de la machine changée depuis."""
+        v = self.relies.get(r)
+        return v[0] if v and abs((time.time() - v[0]) - (time.monotonic() - v[1])) <= HORLOGE else 0.0
+
+    def porteuse_absente_depuis_la_coupure(self, r: str, b: dict | None) -> int | None:
+        """Compteur de la porteuse si elle manquait déjà avant la perte de la réplication et n'est pas revenue depuis. Gardé dans le bilan :
+        un redémarrage du démon ne perd pas la preuve, celui de la machine la perd (la période est alors close)."""
+        p, n = self.porteuse_st(), self.preuves.get(r)
+        if n is None and b and not b.get('a'):
+            n = b.get('n')
+        return n if p and not p[0] and n is not None and p[1] == n else None
 
     # ------------------------------------------------------------------ bilan
     def lire_bilans(self):
@@ -210,6 +258,7 @@ class Bilans:
         return l['ressources'] if l.get('ressources') else {'kha': l} if l else {}
 
     def suivre_bilans(self):
+        self.relever_liaisons()
         t, neuf, st = time.time(), dict(self.bilans), self.etat_stockage()
         self.st_sain = 0.0 if st in (*MAUVAIS, 'mesure') else self.st_sain or t
         for r, x in self.vues_res().items():
@@ -218,11 +267,15 @@ class Bilans:
             if d.get('cs') and d['cs'] not in HORS:
                 neuf.pop(r, None)                      # copies reliées : plus rien à départager
             elif x.get('role') == 'active' and d.get('cs') in HORS:
-                servi = r not in (self.figee.get('res') or ()) and self.voix(r, (b or {}).get('du') or t)
+                relie, n = self.relie_a(r), self.porteuse_absente_depuis_la_coupure(r, b)
+                servi = self.acquitte(r, relie)
                 vu = self.chemins_de(self.partenaire_de(r)).get('st', 0.0)
-                neuf[r] = dict(suite(b, t, st if servi else 'coupe', vu if servi else 0.0, self.st_mesure), vu=t)
+                neuf[r] = dict(suite(b, t, st if servi else 'coupe', vu if servi else 0.0, self.st_mesure, n is not None or not servi, relie), vu=t, n=n)
             elif b and not b.get('a'):
-                neuf[r] = dict(b, a=b.get('vu') or t)
+                # porteuse revenue, ou écritures reprises, entre le dernier tour et l'arrêt du service : la preuve ne tient plus
+                p, n = self.porteuse_st(), b.get('n')
+                perdue = b.get('clients') == 'non' and ((not p or p[1] != n) if n is not None else self.acquitte(r, self.relie_a(r)))
+                neuf[r] = dict(b, a=b.get('vu') or t, clients='doute' if perdue else b.get('clients'))
         self.bilans = neuf
         self.garder_bilans()
 
@@ -276,6 +329,7 @@ class Bilans:
         avant = horloges()
         while True:
             time.sleep(0.5)
+            self.relever_liaisons()
             ici = horloges()
             if saut(avant, ici):
                 self.reveil()
@@ -352,7 +406,8 @@ class Bilans:
         h, x = self.hb_de(p) or {}, self.vues_res().get(r) or {}
         cs, lb = (x.get('drbd') or {}).get('cs'), self.bilan_de(p, r)
         actif, lui = x.get('role') == 'active', self.role_de(p, r) == 'active'
-        if lb is None or not self.vivant_de(p) or cs not in HORS or not (cs == 'StandAlone' or (actif and lui)) or l.get('coupe_repl') or h.get('crepl'):
+        if lb is None or not self.vivant_de(p) or cs not in HORS or not (cs == 'StandAlone' or (actif and lui) or r in (h.get('choix') or [])) \
+                or l.get('coupe_repl') or h.get('crepl'):
             return None
         hx = ((h.get('res') or {}).get(r) or {}) if h.get('res') else h
         if CAP in (h.get('caps') or []):
@@ -361,10 +416,16 @@ class Bilans:
         else:                       # version d'avant : elle applique sa règle (promu d'office, génération, nom), suivie ici pour n'en garder qu'un
             moi_r = (not x.get('auto'), int(x.get('gen') or 0), self.c['node'] < p)
             lui_r = (not hx.get('auto'), int(hx.get('gen') or 0), p < self.c['node'])
+        if r in self.entiers(p):        # un des deux est revenu à un ancien état de ses disques : rien ne dit ce qui diffère
+            return 'suspendre', garde_le_service(moi_r, lui_r) if actif and lui else actif
         v = verdict({'actif': actif, 'bilan': annonce(self.bilans.get(r), x.get('drbd') or {}), 'rang': moi_r}, {'actif': lui, 'bilan': lb, 'rang': lui_r})
         if v == 'relier' and not actif and r in (l.get('isoles') or {}) and not self.st_stable():
             return None                 # l'autre nœud peut encore prendre : cette copie reste retenue jusqu'au retour du stockage
         return v, garde_le_service(moi_r, lui_r) if actif and lui else actif
+
+    def entiers(self, p: str) -> set:
+        """Ressources dont la copie écartée doit être refaite en entier (kstore/recul.py), vues d'ici ou de p."""
+        return {*((self.local or {}).get('entier') or []), *((self.hb_de(p) or {}).get('entier') or [])}
 
     def copies(self, r: str) -> dict:
         """Ce que l'administrateur voit pour choisir : période et volume écrit de chaque côté."""
@@ -395,13 +456,15 @@ class Bilans:
         if not self.vivant_de(p):
             raise ValueError(f'{p} ne répond pas : les deux nœuds doivent être joignables')
 
+        entier = r in self.entiers(p)
+
         def lui():
-            m = self.requete(p, {'k': 'copie', 'res': r, 'garder': noeud == p}, timeout=300)
+            m = self.requete(p, {'k': 'copie', 'res': r, 'garder': noeud == p, 'entier': entier}, timeout=300)
             if not (m or {}).get('ok'):
                 raise ValueError(f'{p} : ' + str((m or {}).get('error') or 'pas de réponse'))
 
         def ici():
-            self.action('ha.garder_copie', {'res': r, 'garder': noeud == moi}, f'{r} : copie de {noeud} gardée, choix d\'un administrateur')
+            self.action('ha.garder_copie', {'res': r, 'garder': noeud == moi, 'entier': entier}, f'{r} : copie de {noeud} gardée, choix d\'un administrateur')
         for f in ((lui, ici) if noeud == moi else (ici, lui)):
             f()
         return self.local
@@ -410,7 +473,7 @@ class Bilans:
         r = str(m.get('res') or '')
         if r not in self.vues_res() or self.partenaire_de(r) != m.get('_n'):
             raise ValueError('ressource inconnue')
-        self.action('ha.garder_copie', {'res': r, 'garder': bool(m.get('garder'))}, f'{r} : choix d\'un administrateur fait sur {m["_n"]}')
+        self.action('ha.garder_copie', {'res': r, 'garder': bool(m.get('garder')), 'entier': bool(m.get('entier')) or r in self.entiers(m['_n'])}, f'{r} : choix d\'un administrateur fait sur {m["_n"]}')
         return {'ok': True}
 
 

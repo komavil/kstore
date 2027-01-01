@@ -40,6 +40,8 @@ install -d -m 0755 /etc/systemd/system/rsyslog.service.d
 printf '[Unit]\nConditionPathExists=/etc/rsyslog.d/60-kstore-distant.conf\n' > /etc/systemd/system/rsyslog.service.d/kstore.conf
 install -d -m 0755 /etc/systemd/system/syslog.socket.d
 printf '[Unit]\nConditionPathExists=/etc/rsyslog.d/60-kstore-distant.conf\n' > /etc/systemd/system/syslog.socket.d/kstore.conf
+# /var/log est en mémoire : dossier que smbd et winbind ouvrent au démarrage, avant d'écrire au journal
+printf 'd /var/log/samba 0750 root adm -\n' > /usr/lib/tmpfiles.d/kstore.conf
 install -d -o kstore-repl -g kstore-repl -m 0755 /var/lib/kstore-repl
 # aucun exécutable setuid ou setgid ajouté au socle : montages NFS faits par le moteur root. OpenSSH est au socle : y toucher
 # ferait refuser la couche (garde_fou_couche.py)

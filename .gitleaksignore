@@ -13,7 +13,7 @@ packaging/socle-immuable/tests/test_config_arret_demarrage.py:private-key:300
 2e946bfe818e6d946fd300056037c4578f01d9b7:tests/unit/test_acces_scelles.py:generic-api-key:274
 7e504b80bad3152a24f93a49421160f4bbbb5a83:tests/unit/test_acces_scelles.py:generic-api-key:238
 tests/unit/test_confiance.py:generic-api-key:227
-tests/unit/test_acces_scelles.py:generic-api-key:275
+tests/unit/test_acces_scelles.py:generic-api-key:274
 # mêmes faux positifs que ci-dessus (clé OVF VMware, empreinte d'un fichier factice), dans la copie publique
 tests/unit/data/ovf-exporte-1.7.4.ovf:generic-api-key:132
 tests/unit/data/kbak/kstore-1.8.1.kbak.json:generic-api-key:10

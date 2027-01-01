@@ -32,7 +32,9 @@ class Banc:
         mp.setattr(juge.Juge, '_garder', lambda s: None)
         mp.setattr(bilan.Bilans, '_poser_bilans', lambda s, t: None)
         mp.setattr(juge.Juge, 'sonder_vip', lambda s, x: self.vip(s.c['node'], x))
-        self.qui, self.depuis = 'n1', {}
+        mp.setattr(bilan.Bilans, 'porteuse_st', lambda s: (not (self.porteuse and self.coupe(s.c['node'], 'st')), self.changements[s.c['node']]))
+        mp.setattr(bilan.Bilans, 'connexions', lambda s: {'kha': 'Connected' if self.pas_encore_vue else self.cs(s.c['node'])})
+        self.qui, self.depuis, self.changements, self.pas_encore_vue = 'n1', {}, {'n1': 1, 'n2': 1}, False
         for n, x in (('n1', 'n2'), ('n2', 'n1')):
             d = had.Demon.__new__(had.Demon)
             d.c = {'node': n, 'peer': x, 'vip': '10.0.30.100', 'prefix': 24, 'port_ha': 7795, 'cluster': 'c'}
@@ -207,6 +209,17 @@ class Banc:
 
     def couper(self, cote, reseaux):
         self.coupes = {(n, k) for n in {'actif': ['n1'], 'passif': ['n2'], 'deux': ['n1', 'n2']}[cote] for k in reseaux}
+        self.changer_porteuse()
+        if {'repl', 'st'} <= set(reseaux):      # DRBD met 1 à 3 s à voir la perte ; la porteuse, elle, tombe tout de suite
+            self.pas_encore_vue = True
+            for d in self.d.values():
+                d.relever_liaisons()
+            self.pas_encore_vue = False
+
+    def changer_porteuse(self):
+        if self.porteuse:
+            for n in {n for n, k in self.coupes if k == 'st'}:
+                self.changements[n] += 1
 
 
 TOUT = [(c, r, d, p) for i in range(4) for r in itertools.combinations(RESEAUX, i) for c in ('actif', 'passif', 'deux')
@@ -223,6 +236,8 @@ def test_table_complete(monkeypatch, cote, reseaux, copie, porteuse):
     assert b.deux_actifs == 0
     isole = {'repl', 'st'} <= coupes and cote in ('actif', 'deux')                   # réplication et stockage coupés : passif tout seul
     prend = 'st' in coupes and cote == 'actif' and copie == 'UpToDate'               # l'autre y est, et sa copie est à jour
+    if isole and not porteuse and 'mgmt' not in coupes:
+        prend = False               # A annonce qu'il a pu confirmer des écritures sans B : B ne sert pas une copie qui ne les a pas, A reprend ensuite
     assert b.role == {'n1': 'passive' if isole or prend else 'active', 'n2': 'active' if prend else 'passive'}
     assert bool(b.isoles['n1']) is isole and not b.isoles['n2']
     assert (b.disque['n2'] == 'Outdated') is ('repl' in coupes and copie == 'UpToDate' and not isole and coupes != set(RESEAUX))
@@ -234,6 +249,10 @@ def test_table_complete(monkeypatch, cote, reseaux, copie, porteuse):
         assert (dit['jugement'], dit['noeud']) == (attendu, 'n1' if prend else 'n2' if attendu == 'passif' else 'n1')
     b.coupes = set()
     b.passer(400)
+    if prend and isole and not porteuse:
+        # coupure sans perte de porteuse (switch en panne) : des clients ont pu recevoir des confirmations entre les deux pertes, rien n'est jeté
+        assert not b.ecartees and b.sb['n1'] and b.sb['n2'] and b.role == {'n1': 'passive', 'n2': 'active'} and b.deux_actifs == 0
+        return
     # pas de retour d'office ; personne n'a pris : celui qui servait reprend seul ; aucune copie qui a servi des clients n'est écartée
     assert b.role == ({'n1': 'passive', 'n2': 'active'} if prend else {'n1': 'active', 'n2': 'passive'}) and b.deux_actifs == 0
     assert 'n1' not in b.ecartees or prend and isole

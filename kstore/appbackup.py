@@ -958,8 +958,8 @@ ACCES_DB = 'data/var/lib/kstore/kstore.db'
 ACCES_SECRETS = 'data/var/lib/kstore/secrets/'
 ACCES_CLE_HA = 'data/etc/kstore/ha.key'
 ACCES_COMPTE_RE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$')     # identifiant sûr (nom de fichier du secret)
-# format exact des mots de passe (ksocle.admin.acces.hacher) : scrypt N=2^15 r=8 p=1, sel 16 octets, empreinte 32 octets (S1-2)
-ACCES_PW_RE = re.compile(r'^scrypt\$15\$8\$1\$([A-Za-z0-9+/]{22}==)\$([A-Za-z0-9+/]{43}=)$')
+# format exact des mots de passe (ksocle.admin.acces.hacher) : scrypt N=2^15 r=8 p=3 (p=1 avant), sel 16 octets, empreinte 32 octets (S1-2)
+ACCES_PW_RE = re.compile(r'^scrypt\$15\$8\$[13]\$([A-Za-z0-9+/]{22}==)\$([A-Za-z0-9+/]{43}=)$')
 ACCES_TOTP_RE = re.compile(r'^[A-Z2-7]{16,128}$')
 ACCES_JETON_ID_RE = re.compile(r'^[0-9a-f]{6,32}$')
 ACCES_JETON_NOM_RE = re.compile(r'^[a-z0-9][a-z0-9-]{1,40}$')

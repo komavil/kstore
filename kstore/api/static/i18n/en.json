@@ -1,5 +1,76 @@
 {
 "exact": {
+"Nœud revenu à un ancien état de ses disques": "Node returned to an old state of its disks",
+"Snapshot ou sauvegarde restaurée : sa copie ne sert pas tant qu'elle n'a pas été refaite en entier.": "Snapshot or backup restored: its copy does not serve until it has been fully rebuilt.",
+"ce nœud est revenu à un ancien état de ses disques (snapshot ou sauvegarde restaurée) : il ne sert rien tant que sa copie n'a pas été refaite en entier": "this node has returned to an old state of its disks (snapshot or backup restored): it serves nothing until its copy has been fully rebuilt",
+"Choix de la copie en attente": "Copy choice pending",
+"La réplication ne reprend pas avant ce choix.": "Replication does not resume before this choice.",
+"servis": "served",
+"peut-être servis": "possibly served",
+"A servi seul": "Served alone",
+"Garder {n}, perdre {a}": "Keep {n}, lose {a}",
+"Copie perdue : {a}": "Copy lost: {a}",
+"Copie gardée : {n}": "Copy kept: {n}",
+"Ses écritures pendant la coupure sont effacées ({v}). Copier d'abord les fichiers utiles.": "What it wrote during the outage is erased ({v}). Copy the files you need first.",
+"Les deux nœuds ont pu écrire pendant la coupure. Rien n'est effacé avant votre choix ; la réplication attend.": "Both nodes may have written during the outage. Nothing is erased before you choose; replication is waiting.",
+"Seulement si {p} ne sert plus.": "Only if {p} no longer serves.",
+"Ses dernières écritures peuvent manquer ici.": "Its latest writes may be missing here.",
+"sans numéro": "no number",
+"Volumes servis": "Volumes served",
+"Non servis": "Not served",
+"Repris d'abord": "Recovered first",
+"Plus récent ailleurs": "Newer elsewhere",
+"{p} : n° {n}": "{p}: no. {n}",
+"Sans réponse": "No answer",
+"Les volumes non servis ne sont pas effacés.": "Volumes not served are not erased.",
+"Un volume créé récemment peut manquer à cette liste.": "A recently created volume may be missing from this list.",
+"La configuration en service est plus ancienne que la sienne.": "The configuration in service is older than its own.",
+"La configuration en service ne contient plus tout son stockage.": "The configuration in service no longer contains all its storage.",
+"La configuration en service vient d'une ancienne version et ne contient plus tout son stockage.": "The configuration in service comes from an older version and no longer contains all its storage.",
+"Il manque des fichiers à la configuration en service.": "The configuration in service lacks files.",
+"Rien n'est effacé avant votre choix.": "Nothing is erased before you choose.",
+"Stockage en jeu": "Storage affected",
+"Fichiers manquants": "Missing files",
+"Configuration de {n}": "Configuration of {n}",
+"Liste trop longue : choisir depuis la page de {n}.": "List too long: choose from the page of {n}.",
+"Garder celle de {n}": "Keep the one on {n}",
+"Le cluster reprend la configuration de {n}.": "The cluster takes the configuration of {n}.",
+"Aucun volume n'est effacé.": "No volume is erased.",
+"Prendre celle en service": "Take the one in service",
+"Perdu : les derniers réglages faits sur {n}.": "Lost: the latest settings made on {n}.",
+"Plus servi : {l}": "No longer served: {l}",
+"Les données restent sur le disque.": "The data stays on the disk.",
+"Données effacées : {l}": "Data erased: {l}",
+"Copier d'abord les fichiers utiles.": "Copy the files you need first.",
+"Sur les disques, mais hors de la configuration : {l}. Rien n'est effacé. Ne pas confirmer sa suppression sans vérifier l'autre nœud ou une sauvegarde.": "On the disks but missing from the configuration: {l}. Nothing is erased. Do not confirm its deletion without checking the other node or a backup.",
+"Restauration impossible sur ce cluster en service : la sauvegarde ne connaît pas {l}. Restaurer une sauvegarde plus récente, ou supprimer d'abord ces objets (page Stockage).": "Cannot restore on this cluster in service: the backup does not know {l}. Restore a more recent backup, or delete these objects first (Storage page).",
+"état de stockage de la sauvegarde illisible : restauration refusée sur un nœud de cluster": "storage state in the backup is unreadable: restore refused on a cluster node",
+"distant": "remote",
+"Configuration en service": "Configuration in service",
+"Configuration refusée par {n}": "Configuration refused by {n}",
+"la configuration vient de changer : recommencer": "the configuration has just changed: start again",
+"les deux configurations ne vont pas ensemble (même disque, même numéro ou même nom pour deux objets) : rien n'est changé ; retirer ou renommer l'objet en double sur l'un des nœuds": "the two configurations do not fit together (same disk, number or name for two objects): nothing is changed; remove or rename the duplicate object on one of the nodes",
+"accepter": "accept",
+"n° {n} du {d}": "no. {n} of {d}",
+"base des comptes SMB": "SMB account database",
+"configuration reçue d'une version sans numéro, sans un stockage de ce nœud, refusée": "configuration received from a version without numbers, missing storage of this node, refused",
+"configuration reçue incomplète, refusée": "incomplete configuration received, refused",
+"configuration reçue plus ancienne que celle de ce nœud, refusée": "configuration received is older than this node's, refused",
+"configuration reçue sans un stockage de ce nœud, et sans sa suppression confirmée, refusée": "configuration received lacks storage of this node, with no confirmed deletion, refused",
+"configuration reçue vide : rien n'est changé": "empty configuration received: nothing is changed",
+"jonction au domaine": "domain join",
+"réservé au nœud qui porte la configuration": "only on the node that holds the configuration",
+"aucun nœud joignable ne porte la configuration": "no reachable node holds the configuration",
+"choix ou nœud inconnu": "unknown choice or node",
+"le nœud actif": "the active node",
+"nœud inconnu": "unknown node",
+"aucune configuration refusée en attente d'un choix": "no refused configuration waiting for a choice",
+"la configuration refusée a changé : relire la liste": "the refused configuration has changed: read the list again",
+"copie de l'état : numéro de configuration invalide": "state copy: invalid configuration number",
+"haute disponibilité : configuration refusée puis acceptée par un administrateur": "high availability: configuration refused, then accepted by an administrator",
+"choix inconnu : garder ou accepter": "unknown choice",
+"confirmation : retaper le nom du nœud": "confirmation: type the node name again",
+"liste du stockage absent attendue": "list of missing storage expected",
 "Rien n'est recréé ni effacé. Vérifier les disques, puis redémarrer. Pour y renoncer et pouvoir le recréer : le supprimer de la configuration et appliquer.": "Nothing is created again or erased. Check the disks, then restart. To give it up and be able to create it again: remove it from the configuration and apply.",
 "Stockage introuvable, laissé de côté :": "Storage not found, left aside:",
 "introuvable": "not found",
@@ -3299,9 +3370,6 @@
 "À coller sur les nœuds 2 et 3 (« Rejoindre un cluster »). Il contient la clé partagée du cluster.": "To paste on nodes 2 and 3 (“Join a cluster”). It contains the cluster's shared key.",
 "À coller sur {n} (« Rejoindre un cluster »). Il contient la clé partagée du cluster.": "To paste on {n} (“Join a cluster”). It contains the cluster's shared key.",
 "À jour, identiques": "Up to date, identical",
-"À n'utiliser que si {n} est réellement arrêté : sinon deux nœuds serviraient des données divergentes.": "Use only if {n} is really down: otherwise two nodes would serve divergent data.",
-"À n'utiliser que si {n} sont réellement arrêtés : sinon deux nœuds serviraient des données divergentes.": "Use only if {n} are really down: otherwise two nodes would serve divergent data.",
-"À n'utiliser que si {p} est réellement arrêté : sinon les deux nœuds serviraient des données divergentes.": "Use only if {p} is really down: otherwise both nodes would serve divergent data.",
 "À quoi servira ce volume ?": "What will this volume be used for?",
 "Âge": "Age",
 "Écart horaire": "Time offset",
@@ -4736,16 +4804,11 @@
 "gardé": "kept",
 "révoquée": "revoked",
 "Actif / passif : le nœud actif sert NFS, SMB, iSCSI et NVMe/TCP sur l'adresse IP du cluster (VIP), dans le réseau de stockage ; le passif garde une copie synchrone par le lien de réplication. Bascule automatique si l'actif ne répond plus sur aucun réseau pendant une dizaine de secondes ; mode maintenance pour les interventions.": "Active / passive: the active node serves NFS, SMB, iSCSI and NVMe/TCP on the cluster IP address (VIP), in the storage network; the passive node keeps a synchronous copy over the replication link. Automatic failover if the active node does not answer on any network for about ten seconds; maintenance mode for interventions.",
-"A écrit seul du": "Wrote alone from",
 "au": "to",
 "Volume écrit": "Data written",
 "Choisir la copie à garder": "Choose the copy to keep",
 "Garder la copie de {n}": "Keep the copy on {n}",
-"La copie de {a} est effacée et refaite depuis {n} : les écritures reçues seulement par {a} sont perdues. Faire une sauvegarde des fichiers utiles avant.": "The copy on {a} is erased and rebuilt from {n}: writes received only by {a} are lost. Back up the files you need first.",
-"Les deux nœuds ont pu recevoir des écritures pendant la coupure. Aucune copie n'a été écartée ; la réplication est arrêtée jusqu'au choix.": "Both nodes may have received writes during the outage. No copy was discarded; replication stays stopped until you choose.",
-"a peut-être servi des clients": "may have served clients",
 "a servi des clients": "served clients",
-"n'a servi aucun client": "served no client",
 "{m} prend le relais après une dizaine de secondes sans nouvelles.": "{m} takes over after about ten seconds without news.",
 "ressource ou nœud inconnu": "unknown resource or node",
 "l'autre nœud ne répond plus et a servi des clients sans réplication : la copie de ce nœud n'a pas leurs dernières écritures, il ne prend pas le service ; rétablir l'autre nœud, puis « Forcer l'activation » seulement s'il est perdu": "the other node no longer answers and served clients without replication: this node's copy lacks their latest writes, so it does not take over; bring the other node back, then use “Force activation” only if it is lost",
@@ -4764,6 +4827,34 @@
 "configuration reprise entière sur une machine sans stockage déclaré : mise en service au redémarrage": "configuration fully restored on a machine with no storage declared: it takes effect at the restart"
 },
 "patterns": [
+[
+"haute disponibilité : disques de ce nœud revenus à un ancien état, copies à refaire en entier \\((.+)\\)",
+"high availability: disks of this node returned to an old state, copies to be fully rebuilt ({1})"
+],
+[
+"(\\S+) : copie ancienne \\(ce nœud est revenu à un snapshot ou à une sauvegarde de ses disques\\), elle doit d'abord être refaite en entier depuis l'autre nœud",
+"{1}: old copy (this node has returned to a snapshot or a backup of its disks), it must first be fully rebuilt from the other node"
+],
+[
+"(\\S+) est servie par ce nœud : sa copie ne peut pas être refaite",
+"{1} is served by this node: its copy cannot be rebuilt"
+],
+[
+"(\\S+) revenu à un ancien état de ses disques, sa copie est refaite : ce nœud prend le service",
+"{1} returned to an old state of its disks, its copy is being rebuilt: this node takes over the service"
+],
+[
+"(\\S+) : copie ancienne, ce nœud ne sert plus",
+"{1}: old copy, this node no longer serves"
+],
+[
+"(\\S+) : copie ancienne, refaite en entier depuis (\\S+)",
+"{1}: old copy, fully rebuilt from {2}"
+],
+[
+"(\\S+) : copie refaite en entier, de nouveau à jour",
+"{1}: copy fully rebuilt, up to date again"
+],
 [
 "servi des deux côtés après une coupure : (\\S+) rend la main",
 "served on both sides after an outage: {1} steps down"
@@ -10471,6 +10562,106 @@
 [
 "compte console (.+) administrateur du système : mot de passe inchangé",
 "console account {1} administers the system: password unchanged"
+],
+[
+"cluster en service : cette sauvegarde ne connaît pas (.+) ; la restaurer les ferait disparaître de la configuration\\. Restaurer une sauvegarde plus récente, ou supprimer d'abord ces objets \\(page Stockage\\)",
+"cluster in service: this backup does not know {1}; restoring it would remove them from the configuration. Restore a more recent backup, or delete these objects first (Storage page)"
+],
+[
+"haute disponibilité : configuration refusée puis acceptée par un administrateur : (.+) retirés",
+"high availability: configuration refused, then accepted by an administrator: {1} removed"
+],
+[
+"haute disponibilité : stockage inconnu de la configuration de ce nœud, laissé tel quel : (.+)",
+"high availability: storage unknown to this node's configuration, left untouched: {1}"
+],
+[
+"la configuration de ce nœud ne connaît pas : (.+) ; relire l'aperçu et confirmer cette liste",
+"this node's configuration does not know: {1}; read the preview again and confirm this list"
+],
+[
+"haute disponibilité : stockage inconnu de la configuration laissé tel quel : (.+)",
+"high availability: storage unknown to the configuration, left untouched: {1}"
+],
+[
+"haute disponibilité : configuration refusée acceptée par (.+), (.+) à retirer",
+"high availability: refused configuration accepted by {1}, {2} to be removed"
+],
+[
+"configuration de (.+) refusée \\((.+)\\) : (.+) ; choix d'un administrateur attendu",
+"configuration of {1} refused ({2}): {3}; waiting for an administrator's choice"
+],
+[
+"configuration de (.+) refusée \\((.+)\\) ; choix d'un administrateur attendu",
+"configuration of {1} refused ({2}); waiting for an administrator's choice"
+],
+[
+"cette configuration demande des opérations destructives ici : (.+)",
+"this configuration requires destructive operations here: {1}"
+],
+[
+"haute disponibilité : configuration complétée depuis (.+) par (.+)",
+"high availability: configuration completed from {1} by {2}"
+],
+[
+"haute disponibilité : numéro de configuration non écrit : (.+)",
+"high availability: configuration number not written: {1}"
+],
+[
+"haute disponibilité : configuration refusée acceptée par (.+)",
+"high availability: refused configuration accepted by {1}"
+],
+[
+"haute disponibilité : configuration reprise depuis (.+) par (.+)",
+"high availability: configuration taken from {1} by {2}"
+],
+[
+"(.+) est dans une version d'avant : le mettre à jour d'abord",
+"{1} runs an earlier version: update it first"
+],
+[
+"configuration de (.+) gardée, choix d'un administrateur",
+"configuration of {1} kept, chosen by an administrator"
+],
+[
+"(.+), plus récent, avant la prise du service",
+"{1}, newer, before taking over the service"
+],
+[
+"(.+) : configuration en service acceptée",
+"{1}: configuration in service accepted"
+],
+[
+"configuration de (.+) non reprise : (.+)",
+"configuration of {1} not taken: {2}"
+],
+[
+"Suppression sur un autre nœud : (.+)",
+"Deletion on another node: {1}"
+],
+[
+"configuration non appliquée : (.+)",
+"configuration not applied: {1}"
+],
+[
+"(.+) \\(porteur de la configuration\\)",
+"{1} (holds the configuration)"
+],
+[
+"(.+) : sa configuration est gardée",
+"{1}: its configuration is kept"
+],
+[
+"configuration de (.+) illisible",
+"configuration of {1} unreadable"
+],
+[
+"état désiré recopié depuis (.+)",
+"desired state copied from {1}"
+],
+[
+"sans : (.+)",
+"without: {1}"
 ]
 ]
 }

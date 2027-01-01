@@ -104,6 +104,7 @@
         ['Non inclus', a.not_included || '—']]),
       cats.length ? h('div', { class: 'btn-row' }, cats.map(([c, n]) => K.pill(K.t(CATEGORIES[c] || c) + ' · ' + n, 'acc', false))) : null,
       clusterNotes(a.cluster_key),
+      (a.stockage_retire || []).length ? K.note(K.t('Restauration impossible sur ce cluster en service : la sauvegarde ne connaît pas {l}. Restaurer une sauvegarde plus récente, ou supprimer d\'abord ces objets (page Stockage).', { l: a.stockage_retire.map((x) => K.t(x)).join(', ') }), 'danger') : null,
       a.host && a.current_host && a.host !== a.current_host ? K.note(K.t('Sauvegarde d\'une autre machine ({a}) : cette machine prendra son nom, ses certificats, ses comptes et ses secrets.', { a: a.host }), 'warn') : null);
   }
 

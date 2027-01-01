@@ -233,7 +233,7 @@ def _promotion(monkeypatch, apply_ok=True):
     monkeypatch.setattr(ha, '_a_vip', lambda c, r='kha': vip['ici'])
     monkeypatch.setattr(ha, 'status', lambda: {'role': 'active'})
     monkeypatch.setattr(engine, 'applied', lambda: 'desire')
-    monkeypatch.setattr(engine, 'build_plan', lambda d, s: [])
+    monkeypatch.setattr(engine, 'build_plan', lambda d, s, **k: [])
 
     def faux_apply(*a, **k):
         evts.append('apply')

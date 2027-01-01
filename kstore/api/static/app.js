@@ -736,7 +736,7 @@ K.planApply = async function (desired, secrets = {}, opts = {}) {
   return K.showPlan(desired, secrets, plan, opts);
 };
 const DOMAIN_ICON = { storage: 'database', volumes: 'database', lvm: 'layers', raid: 'layers', zfs: 'layers', nfs: 'folder-tree', smb: 'folder-tree',
-  iscsi: 'target', nvme: 'target', identity: 'users', users: 'user', groups: 'users', snapshots: 'history', quotas: 'gauge', services: 'server-cog', network: 'network' };
+  iscsi: 'target', nvme: 'target', identity: 'users', users: 'user', groups: 'users', snapshots: 'history', quotas: 'gauge', services: 'server-cog', network: 'network', distant: 'server' };
 /* Motif prérempli du journal d'audit : libellé(s) du changement dans la langue de l'interface. K.h traduit les textes
    affichés, jamais la valeur d'un champ : c'est ce texte, vu et modifiable, qui est enregistré. */
 K.motif = (reason) => [].concat(reason || []).map((x) => K.t(x)).join(' ; ').slice(0, 200);
@@ -926,18 +926,6 @@ function sortie() {
   const c = document.getElementById('kst-calque');
   if (c) c.replaceChildren();
 }
-
-/* Activer sa double authentification (Mon compte) : preuve d'identité d'abord, valable 15 min pour cette session. */
-document.addEventListener('click', async (e) => {
-  const b = e.target.closest && e.target.closest('#mc-act');
-  if (!b || b.dataset.prouve) return;
-  e.preventDefault(); e.stopImmediatePropagation();
-  try { await avecReauth((x) => api('/api/v1/me/totp/proof', { method: 'POST', body: { reauth: x.confirmation } })); } catch (ex) {
-    if (!estAnnulation(ex)) toast(ex.message, true);
-    return;
-  }
-  b.dataset.prouve = '1'; b.click(); delete b.dataset.prouve;
-}, true);
 
 /* ------------------------------------------------------------------ démarrage, une fois toutes les pages chargées */
 K.demarrer = async function () {

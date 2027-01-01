@@ -42,7 +42,7 @@ def noeud(monkeypatch):
     monkeypatch.setattr(ha, 'state', lambda: n.etat)
     monkeypatch.setattr(ha, '_boot_id', lambda: 'maintenant')
     monkeypatch.setattr(ha, 'drbd', lambda r='kha': n.drbd)
-    monkeypatch.setattr(engine, 'build_plan', lambda d, o: n.joues.append(d) or [])
+    monkeypatch.setattr(engine, 'build_plan', lambda d, o, **k: n.joues.append(d) or [])
     monkeypatch.setattr(socle_kstore, 'actif', lambda: True)
     monkeypatch.setattr(engine, '_heal_block', lambda: None)
     monkeypatch.setattr(system, 'syslog_sync', lambda st: None)
@@ -132,7 +132,7 @@ def test_promotion_refusee_si_le_pair_sert(promotion):
 
 @pytest.mark.parametrize('action', ['zpool.create', 'vg.create', 'md.create'])
 def test_promotion_ne_recree_jamais_le_stockage(promotion, monkeypatch, action):
-    monkeypatch.setattr(engine, 'build_plan', lambda d, o: [Unit('zpool', 'Pool ZFS tank', [Step(action, 'tank')], lambda: None, None)])
+    monkeypatch.setattr(engine, 'build_plan', lambda d, o, **k: [Unit('zpool', 'Pool ZFS tank', [Step(action, 'tank')], lambda: None, None)])
     with pytest.raises(PlanError, match='rien n\'est recréé'):
         ha.promote(actor='essai')
     assert ['apply'] not in promotion.cmds

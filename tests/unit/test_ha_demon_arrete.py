@@ -207,7 +207,7 @@ def test_releve_rate_refait_une_fois(monkeypatch):
         def __init__(self, *suite):
             self.suite = list(suite)
 
-        def build_plan(self, desired, confirme):
+        def build_plan(self, desired, confirme, sans_retrait=False):
             x = self.suite.pop(0)
             if isinstance(x, Exception):
                 raise x

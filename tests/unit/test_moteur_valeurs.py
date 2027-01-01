@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from kstore import adresse, configfile, vsphere
-from kstore.agent import alertes, appbackup, block, engine, ha, identity, network, repl, shares, system
+from kstore.agent import alertes, appbackup, block, engine, ha, hagen, identity, network, repl, shares, system
 from kstore.agent.plan import PlanError, sans_controle
 from kstore.schema import DesiredState, NfsClient, NfsExport, NfsGlobals, SmbGlobals, Syslog, Volume
 
@@ -27,7 +27,7 @@ def passif(tmp_path, monkeypatch):
     def run(argv, **k):
         lances.append(argv)
         return SimpleNamespace(returncode=0, stdout='', stderr='')
-    for m in (ha, identity, shares, repl, engine, block, system, alertes, network):
+    for m in (ha, hagen, identity, shares, repl, engine, block, system, alertes, network):
         for k, v in list(vars(m).items()):
             if isinstance(v, str) and v.startswith(('/etc/', '/var/', '/run/')):
                 monkeypatch.setattr(m, k, str(tmp_path) + v)

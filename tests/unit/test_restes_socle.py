@@ -184,3 +184,23 @@ def test_erreur_sans_valeur_saisie():
     except ValidationError as e:
         t = socle_kstore.erreur_sans_valeur(e)
     assert 'mot-de-passe-secret' not in t and t.startswith('n : ')
+
+
+# ------------------------------------------------------------------------------------------- nom d'une machine neuve ou réinitialisée
+@pytest.mark.parametrize('avant, apres', [(None, 'kstore'), ('', 'kstore'), ('ks-a', 'ks-a')])
+def test_nom_par_defaut_sans_configuration(tmp_path, monkeypatch, avant, apres):
+    """Réinitialisation : plus aucune configuration ni réponse de l'installateur ; la machine s'appelle « kstore », jamais « localhost »."""
+    f = _Faux({'n': None, 'etat': 'aucune', 'refusees': [], 'retour_arriere': False, 'cle_absente': False, 'indisponible': False})
+    etc, noyau = tmp_path / 'etc', []
+    etc.mkdir()
+    (etc / 'hosts').write_text('127.0.0.1\tlocalhost\n')
+    if avant is not None:
+        (etc / 'hostname').write_text(avant)
+    monkeypatch.setattr(socle_kstore, 'socle', lambda: f)
+    monkeypatch.setattr(socle_kstore, 'ETC', str(etc))
+    monkeypatch.setattr(socle_kstore, 'RAPPORT', str(tmp_path / 'rapport.json'))
+    monkeypatch.setattr(socle_kstore.subprocess, 'run', lambda a, **k: noyau.append(a))
+    socle_kstore.appliquer_demarrage()
+    assert (etc / 'hostname').read_text().strip() == apres
+    assert noyau == ([['hostname', 'kstore']] if apres != avant else [])
+    assert apres == avant or '127.0.1.1\tkstore' in (etc / 'hosts').read_text()

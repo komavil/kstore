@@ -100,6 +100,10 @@ TEXTES = {
                  'This node lost both the replication and the storage networks: it switched itself to passive ({res})'),
     'ha_copies': ('{res} : les deux nœuds ont pu recevoir des écritures pendant la coupure ; réplication arrêtée, choisir la copie à garder (page Haute disponibilité)',
                   '{res}: both nodes may have received writes during the outage; replication stopped, choose which copy to keep (High availability page)'),
+    'ha_config': ('Configuration du cluster refusée par ce nœud ({raison}) : rien n\'est effacé, choisir la configuration à garder (page Haute disponibilité). {quoi}',
+                  'Cluster configuration refused by this node ({raison_en}): nothing is erased, choose which configuration to keep (High availability page). {quoi}'),
+    'ha_inconnus': ('Stockage présent sur les disques mais absent de la configuration, laissé tel quel : {quoi}',
+                    'Storage found on the disks but missing from the configuration, left untouched: {quoi}'),
     'drbd_retard': ('Réplication {res} coupée : la copie de ce nœud n\'est plus à jour, il ne prendra pas le service avant sa resynchronisation',
                     'Replication {res} down: the copy on this node is no longer up to date, it will not take over before resynchronising'),
     'drbd_arrete': ('Réplication {res} arrêtée', 'Replication {res} stopped'),
@@ -170,6 +174,8 @@ RESOLU = {
     **{f'ha_stockage_{j}': ('Réseau de stockage du cluster rétabli', 'Cluster storage network restored') for j in ('passif', 'deux', 'indecis', 'copie', 'limite')},
     'ha_isole': ('Ce nœud a retrouvé le cluster ({res})', 'This node is back in the cluster ({res})'),
     'ha_copies': ('{res} : copie à garder choisie, réplication reprise', '{res}: copy to keep chosen, replication resumed'),
+    'ha_config': ('Configuration du cluster de nouveau commune à ce nœud', 'Cluster configuration shared with this node again'),
+    'ha_inconnus': ('Plus de stockage inconnu de la configuration', 'No storage unknown to the configuration any more'),
     'drbd_retard': ('Réplication {res} : copie de ce nœud de nouveau à jour', 'Replication {res}: copy on this node up to date again'),
     'drbd_arrete': ('Réplication {res} de nouveau active', 'Replication {res} running again'),
     'drbd_synchro': ('Réplication {res} : resynchronisation terminée', 'Replication {res}: resynchronisation finished'),
@@ -559,6 +565,12 @@ def _ressources_ha(st: dict) -> dict:
 CHEMINS_HA = {'repl': ('de la réplication', 'replication'), 'mgmt': ('du management', 'management'), 'st': ('du stockage', 'storage')}
 
 
+RAISONS_CONFIG = {'ancien': ('plus ancienne que la sienne', 'older than its own'),
+                  'perte': ('du stockage de ce nœud y manque, sans suppression confirmée', 'storage of this node is missing from it, with no confirmed deletion'),
+                  'sans_numero': ('envoyée par une version d\'avant, du stockage de ce nœud y manque', 'sent by an earlier version, storage of this node is missing from it'),
+                  'incomplet': ('il y manque des fichiers que ce nœud a encore', 'it lacks files this node still has')}
+
+
 def problemes_ha(st: dict, avant: dict | None, node: str, depuis: float | None = None,
                 mesures: dict | None = None) -> tuple[list[dict], dict]:
     """DRBD arrêté / déconnecté / disque non à jour / resynchronisation ; bascule (rôle d'une ressource changé).
@@ -597,6 +609,12 @@ def problemes_ha(st: dict, avant: dict | None, node: str, depuis: float | None =
             out.append(_p(f'drbd:{r}:ecarts', 'danger', 'drbd_ecarts', res=r, kib=kib))
     out += [_p(f'ha:isole:{r}', 'danger', 'ha_isole', res=r) for r in st.get('isoles') or {}]
     out += [_p(f'ha:copies:{r}', 'danger', 'ha_copies', res=r) for r in st.get('sb') or {}]
+    f = st.get('etat_refus') or {}
+    if f:
+        fr, en = RAISONS_CONFIG[f['motif']]
+        out.append(_p(f'ha:config:{f["motif"]}', 'danger', 'ha_config', raison=fr, raison_en=en, quoi=', '.join([*(f.get('pertes') or []), *(f.get('manque') or [])])[:400]))
+    if st.get('etat_inconnus'):
+        out.append(_p('ha:inconnus', 'danger', 'ha_inconnus', quoi=', '.join(st['etat_inconnus'])[:400]))
     b = st.get('bascule') or {}
     if b and not b.get('local'):
         out.append(_p('ha:demon', 'danger', 'ha_demon'))

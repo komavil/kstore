@@ -194,3 +194,8 @@ def test_signature_avec_phrase_de_passe(tmp_path):
         assert signer('').returncode == 2
     finally:
         subprocess.run(['gpgconf', '--kill', 'gpg-agent'], env=env, capture_output=True)
+
+
+def test_dossier_des_journaux_de_samba():
+    """/var/log est en mémoire : sans cette ligne, smbd signale à chaque démarrage qu'il ne peut pas ouvrir log.smbd."""
+    assert "'d /var/log/samba 0750 root adm -\\n' > /usr/lib/tmpfiles.d/kstore.conf" in lire('configurer-systeme.sh')

@@ -330,44 +330,6 @@ def me_v1(u: User = Depends(auth.current)):
     return r
 
 
-# activer la double authentification exige d'abord une preuve d'identité (revue de sécurité 1.9.1, E1-B2) : sinon un cookie
-# volé suffisait à enrôler la graine de l'attaquant et à verrouiller le vrai administrateur dehors
-_preuves: dict[str, float] = {}
-PREUVE_S = 900
-
-
-@router.post('/api/v1/me/totp/proof')
-def me_totp_preuve(request: Request, body: dict = Body(default={}), u: User = Depends(auth.current)):
-    auth.require_reauth(u, str(body.get('reauth') or '') or None, jetons=False)
-    t = time.time()
-    for k in [k for k, v in _preuves.items() if v < t]:
-        _preuves.pop(k, None)
-    _preuves[administration.courant.acces.session_cle(request.cookies)] = t + PREUVE_S
-    return {'ok': True}
-
-
-def _exiger_preuve(request: Request, u: User):
-    if u.source == 'token':
-        raise auth.Refus(403, 'auth.jeton_refuse')
-    if _preuves.get(administration.courant.acces.session_cle(request.cookies) or '', 0) < time.time():
-        raise RefusSocle(401, 'auth.reauth')
-
-
-@router.post('/api/v1/me/totp/start')
-def me_totp_debut(request: Request, u: User = Depends(auth.current)):
-    _exiger_preuve(request, u)
-    return administration.courant.acces.totp_debut(u.ident)
-
-
-@router.post('/api/v1/me/totp/enable')
-def me_totp_activer(request: Request, body: dict = Body(...), u: User = Depends(auth.current)):
-    _exiger_preuve(request, u)
-    administration.courant.acces.totp_activer(u.ident, str(body.get('code', '')), ip(request))
-    _preuves.pop(administration.courant.acces.session_cle(request.cookies), None)
-    db.audit(actor(u), ip(request), 'account.totp_enable', u.name)
-    return {'ok': True, 'key': 'totp.active', 'detail': 'Double authentification activée.'}
-
-
 @router.get('/api/v1/about')
 def about_v1(u: User | None = Depends(auth.optional)):
     """Champs du socle (page À propos) et champs d'avant."""
@@ -1158,9 +1120,35 @@ def ha_ack(request: Request, u: User = Depends(need('admin'))):
 
 @router.post('/api/ha/force')
 def ha_force(request: Request, body: dict = Body(...), u: User = Depends(need('admin'))):
+    sans = body.get('sans') or []
+    if not isinstance(sans, list) or len(sans) > 1000:
+        raise HTTPException(400, 'liste du stockage absent attendue')
     auth.require_reauth(u, body.get('totp'))
-    r = _ha_ctl('force', timeout=900)
-    db.audit(actor(u), ip(request), 'ha.force', '')
+    r = _ha_ctl('force', {'sans': [str(x)[:80] for x in sans]}, timeout=900)
+    db.audit(actor(u), ip(request), 'ha.force', ('sans : ' + ', '.join(str(x)[:80] for x in sans[:20])) if sans else '')
+    return r
+
+
+@router.get('/api/ha/force')
+def ha_force_apercu(u: User = Depends(need('admin'))):
+    """Avant une prise de service forcée : numéro et date de la configuration employée, volumes servis, et stockage que d'autres nœuds
+    connaissent et pas elle (à renvoyer dans « sans »)."""
+    return _ha_ctl('force_apercu', timeout=60)
+
+
+@router.post('/api/ha/config')
+def ha_config(request: Request, body: dict = Body(...), u: User = Depends(need('admin'))):
+    """Configuration refusée par un nœud. « garder » : celle de ce nœud est reprise par le cluster ; « accepter » : il prend celle en service,
+    suppressions comprises. confirmer : nom du nœud ; cles : la liste affichée."""
+    auth.require_reauth(u, body.get('totp'))
+    noeud, choix, cles = str(body.get('noeud') or ''), str(body.get('choix') or ''), body.get('cles') or []
+    if choix not in ('garder', 'accepter') or not isinstance(cles, list):
+        raise HTTPException(400, 'choix inconnu : garder ou accepter')
+    if not noeud or body.get('confirmer') != noeud:
+        raise HTTPException(400, 'confirmation : retaper le nom du nœud')
+    r = _ha_ctl('config', {'noeud': noeud, 'choix': choix, 'cles': [str(x)[:80] for x in cles]}, timeout=900)
+    db.audit(actor(u), ip(request), 'ha.config', f'{noeud} : ' + ('sa configuration est gardée' if choix == 'garder' else 'configuration en service acceptée'),
+             {'stockage': [str(x)[:80] for x in cles][:200]})
     return r
 
 
@@ -2157,6 +2145,11 @@ def creer() -> FastAPI:
         api.include_router(r)
     # lues dans les routeurs : selon sa version, FastAPI ne les recopie pas toutes dans api.routes
     a = administration.Administration([x for r in routeurs for x in r.routes])
+    # fichiers et textes de plus de 1 Mio (ksocle.corps) : plafond de la requête entière, chaque route garde le sien par fichier
+    a.envois.update({'/api/v1/appbackup/upload': appbackup.MAX_ENVOI + (1 << 20), '/api/v1/setup/appbackup/upload': appbackup.MAX_ENVOI + (1 << 20),
+                     '/api/updates/kstore/upload': 201 << 20, '/api/socle/maj/envoi': socle.MAJ_FICHIERS_MAX * socle.MAJ_TAILLE_MAX,
+                     **dict.fromkeys(('/api/config/import', '/api/config/file/preview', '/api/config/file/apply', '/api/plan', '/api/apply'),
+                                     8 << 20)})
     a.publiques |= {'/api/docs', '/api/openapi.json', '/api/docs/oauth2-redirect'}
     api.mount('/ksocle', StaticFiles(directory=ksocle_web.dossier()), name='ksocle')
     api.mount('/static', StaticFiles(directory=STATIC), name='static')
@@ -2193,9 +2186,10 @@ def run():
     au redémarrage (mise à jour, adresse d'écoute), les connexions gardées ouvertes par les navigateurs ne retiennent
     plus l'arrêt jusqu'au SIGKILL de systemd (90 s, bug 2) : 5 s au plus (timeout_graceful_shutdown, uvicorn ≥ 0.20)."""
     import uvicorn
+    from ksocle.serveur import Serveur              # une page web ouverte ne retient plus l'arrêt
     config = uvicorn.Config(creer(), host=os.environ.get('KSTORE_BIND', '0.0.0.0'), port=int(os.environ.get('KSTORE_PORT', '443')),
                             ssl_keyfile=TLS_KEY, ssl_certfile=TLS_CERT, proxy_headers=False, server_header=False,
                             log_level='info', timeout_graceful_shutdown=5)
     config.load()
     _tls_ctx['ssl'] = config.ssl
-    uvicorn.Server(config).run()
+    Serveur(config).run()

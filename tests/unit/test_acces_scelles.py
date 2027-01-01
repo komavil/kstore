@@ -95,7 +95,6 @@ class Machine:
     def fermer(self):
         administration.fermer()
         main._app = None
-        main._preuves.clear()
 
     def demarrer(self, premier=True):
         """Démarrage de la machine : kstore-ctl firstboot (root), puis l'API."""
@@ -214,7 +213,7 @@ def test_attaque_machine_eteinte(enrolee, nom, premier):
         assert [a[0] for a in m.alertes] == ['acces-modifies'] and m.alertes[0][3] == 'danger'
     assert 'intrus' not in entrer(c, INTRUS).text and entrer(c, INTRUS).status_code in (401, 429)
     assert entrer(c, INTRUS, 'intrus').status_code in (401, 429)
-    m.adm.acces._echecs.clear()
+    m.adm.acces._frein._essais.clear()
     assert c.get('/api/v1/setup/status').json()['needs_enrollment'] is False
     assert qui(c, 'ks_intrus_secretintrus').status_code == 401
     r = qui(c, m.jeton)

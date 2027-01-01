@@ -43,15 +43,26 @@ def test_les_deux_noeuds_ne_s_ecartent_jamais_ensemble():
 
 def test_bilan_de_la_periode_seul():
     s = bilan.suite(None, 100, 'mesure', 0, 0)
-    assert s['clients'] == '?' and bilan.annonce(s, {'seul': True})['clients'] == 'doute'
-    assert bilan.suite(s, 104, 'muet', 0, 103)['clients'] == 'non'                       # coupé dès le début
-    assert bilan.suite(s, 108, 'coupe', 0, 103)['clients'] == 'doute'                    # constaté trop tard
+    assert s['clients'] == 'doute' and bilan.annonce({}, {'seul': True})['clients'] == 'doute'
+    assert bilan.suite(None, 100, 'coupe', 0, 0, True)['clients'] == 'non'                # porteuse absente avant la perte de la réplication
     assert bilan.suite(s, 102, 'ok', 0, 101)['clients'] == 'oui' and bilan.suite(s, 102, 'mesure', 101.5, 0)['clients'] == 'oui'
-    n = bilan.suite(s, 104, 'muet', 0, 103)
+    n = bilan.suite(None, 100, 'coupe', 0, 0, True)
     assert bilan.suite(n, 130, 'ok', 0, 129)['clients'] == 'oui'                         # le réseau est revenu : des clients ont pu écrire
+    assert bilan.suite(n, 130, 'mesure', 0, 0)['clients'] == 'doute'                     # la preuve ne tient plus
     o = dict(bilan.suite(s, 102, 'ok', 0, 101), a=120)
     r = bilan.suite(o, 200, 'coupe', 0, 199)
     assert (r['de'], r['clients'], r['a']) == (100, 'oui', None)                         # période d'avant jamais oubliée
+
+
+@pytest.mark.parametrize('ecart', [0, 0.4, 1, 2, 3, 5.9])
+@pytest.mark.parametrize('st', ['coupe', 'muet', 'mesure', 'indecis'])
+def test_replication_puis_stockage_jamais_non_sans_preuve(ecart, st):
+    """Rapport K-1 : la réplication tombe à 100, le stockage un peu après ; entre les deux des écritures sont confirmées aux clients."""
+    s = bilan.suite(None, 100, 'ok', 99.5, 0, False, 99.8)
+    for t in (100 + ecart, 101 + ecart, 107 + ecart):
+        s = bilan.suite(s, t, st, 100 + ecart if ecart else 99.5, 0, False, 99.8)
+    assert s['clients'] in ('oui', 'doute')
+    assert bilan.bloque(bilan.annonce(s, {'seul': True, 'oos_kib': 5000}))
 
 
 @pytest.mark.parametrize('arret,s', [(None, 10), (0, 10), (1.2, 7), (4.5, 9.5), (60, 15), ('x', 10)])
@@ -79,6 +90,72 @@ def test_isole_ne_perd_rien_de_ce_que_les_clients_ont_ecrit_sur_l_autre(monkeypa
     x.coupes = set()
     x.passer(60)
     assert x.role == {'n1': 'passive', 'n2': 'active'} and x.ecartees == ['n1'] and x.disque['n1'] == 'UpToDate'
+
+
+@pytest.mark.parametrize('porteuse', [True, False])
+@pytest.mark.parametrize('ecart', [1, 2, 3, 5])
+@pytest.mark.parametrize('ensuite', [('repl', 'st'), RESEAUX])
+def test_replication_perdue_puis_stockage_rien_n_est_jete(monkeypatch, porteuse, ecart, ensuite):
+    """Rapport K-1 : panne en cascade. Ce que A a confirmé aux clients entre les deux pertes n'est jamais écarté d'office."""
+    x = Banc(monkeypatch, porteuse=porteuse)
+    x.couper('actif', ('repl',))
+    x.passer(ecart)
+    assert x.seul == {'n1'}                                                              # écritures confirmées, inconnues de B
+    avant = x.changements['n1']
+    x.coupes = {('n1', k) for k in ensuite}
+    x.changer_porteuse()
+    assert (x.changements['n1'] > avant) is porteuse
+    x.passer(60)
+    x.coupes = set()
+    x.passer(120)
+    assert not x.ecartees and x.deux_actifs == 0
+    assert x.role['n1'] == 'active' or x.sb['n1'] and x.sb['n2']                         # sa copie sert de nouveau, ou l'administrateur choisit
+
+
+def test_porteuse_revenue_un_instant_la_preuve_ne_tient_plus(monkeypatch):
+    x = Banc(monkeypatch)
+    x.couper('actif', ('repl', 'st'))
+    x.qui, d = 'n1', x.d['n1']
+    d.local = x.status('n1')
+    d.suivre_bilans()
+    assert d.bilans['kha']['clients'] == 'non'
+    d.relies, d.preuves = {}, {}                                                         # démon relancé : la preuve est gardée sur disque
+    d.suivre_bilans()
+    assert d.bilans['kha']['clients'] == 'non'
+    x.changements['n1'] += 2                                                             # revenue puis reperdue entre deux relevés
+    d.suivre_bilans()
+    assert d.bilans['kha']['clients'] == 'doute'
+
+
+def test_porteuse_revenue_pendant_l_arret_du_service(monkeypatch):
+    x = Banc(monkeypatch)
+    x.couper('actif', ('repl', 'st'))
+    d = x.d['n1']
+    d.local = x.status('n1')
+    d.suivre_bilans()
+    x.changements['n1'] += 1
+    d.local = {**d.local, 'role': 'passive'}
+    d.suivre_bilans()
+    assert d.bilans['kha']['a'] and d.bilans['kha']['clients'] == 'doute'
+
+
+def test_heure_changee_apres_la_coupure(monkeypatch):
+    """Actif / actif : une heure reculée cacherait la réponse qui a rendu les écritures ; elle ne prouve plus rien."""
+    x = Banc(monkeypatch)
+    d = x.d['n1']
+    d.relever_liaisons()
+    assert d.relie_a('kha') == x.t
+    monkeypatch.setattr(had.time, 'monotonic', lambda: x.t + 3)
+    assert d.relie_a('kha') == 0.0
+
+
+def test_compteur_de_la_porteuse_lu_dans_le_noyau(monkeypatch):
+    d = bilan.Bilans()
+    d.c = {'iface': 'lo'}
+    p = d.porteuse_st()
+    assert p is not None and p[0] is True and p[1] >= 0
+    d.c = {'iface': 'absente0'}
+    assert d.porteuse_st() is None
 
 
 def test_prise_attend_l_arret_annonce(monkeypatch):
@@ -294,6 +371,55 @@ def test_ecritures_gelees_ne_comptent_pas(monkeypatch):
     assert not d.voix('kha', x.t)
     d.t_vu = x.t + 1
     assert d.voix('kha', x.t)
+
+
+def seul_a_servir(monkeypatch, classe):
+    """a sert kha, réplication coupée, réseau de stockage en état ; ni le témoin ni aucun nœud ne répond."""
+    h = types.SimpleNamespace(t=1000.0)
+    monkeypatch.setattr(bilan, 'time', types.SimpleNamespace(time=lambda: h.t, monotonic=lambda: h.t))
+    d = object.__new__(classe)
+    d.c, d.aa, d.t_vu, d.vu, d.vus = {'node': 'a', 'peer': 'b', 'iface': 'st0'}, True, 0.0, {'mgmt': 0.0}, {'b': {'mgmt': 0.0}, 'c': {'mgmt': 0.0}}
+    x = {'role': 'active', 'drbd': {'cs': 'Connected', 'seul': False}}
+    d.local = {'ressources': {'kha': x}}
+    d.etat_stockage, d.chemins_de, d.partenaire_de, d.st_mesure = lambda: 'ok', lambda n: {}, lambda r: 'b', h.t
+    d.porteuse_st, d.connexions, d.garder_bilans = lambda: (True, 1), lambda: {'kha': x['drbd']['cs']}, lambda: None
+
+    def tour(duree=1.0):
+        h.t += duree
+        d.st_mesure = h.t
+        d.suivre_bilans()
+        return d.bilans.get('kha', {}).get('clients')
+    tour()
+    x['drbd'] = {'cs': 'StandAlone', 'seul': True, 'oos_kib': 5000}
+    return d, x, tour
+
+
+@pytest.mark.parametrize('classe', [had.Demon, had.DemonN3])
+def test_autre_noeud_en_maintenance_coupee_les_clients_sont_servis(monkeypatch, classe):
+    """kstore.fence rend les écritures sans attendre personne : servies même si le témoin ou le troisième nœud est muet."""
+    d, x, tour = seul_a_servir(monkeypatch, classe)
+    d.local['pairs_coupes'] = ['b']
+    assert tour() == 'oui'
+    d.local['pairs_coupes'] = []                        # b sort de maintenance et sert ; a s'arrête, puis revient
+    x['role'] = 'passive'
+    assert tour() == 'oui'
+    moi = {'actif': False, 'bilan': bilan.annonce(d.bilans['kha'], x['drbd']), 'rang': (True, 1, 'a')}
+    lui = {'actif': True, 'bilan': {'seul': True, 'clients': 'oui', 'de': 2000}, 'rang': (True, 9, 'b')}
+    assert bilan.verdict(moi, lui) == 'suspendre'
+
+
+@pytest.mark.parametrize('classe', [had.Demon, had.DemonN3])
+@pytest.mark.parametrize('reprise,attendu', [('reponse', 'doute'), ('maintenance', 'doute'), ('', 'non')])
+def test_ecritures_reprises_juste_avant_l_arret(monkeypatch, classe, reprise, attendu):
+    """Écritures gelées (« non »), rendues, puis service arrêté avant le tour suivant : plus aucune preuve."""
+    d, x, tour = seul_a_servir(monkeypatch, classe)
+    assert tour() == 'non'
+    if reprise == 'reponse':
+        d.t_vu = d.vus['c']['mgmt'] = 1002.3
+    elif reprise == 'maintenance':
+        d.local['pairs_coupes'] = ['b']
+    x['role'] = 'passive'
+    assert tour() == attendu
 
 
 # ------------------------------------------------------------------ moteur

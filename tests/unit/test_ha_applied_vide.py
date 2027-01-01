@@ -4,7 +4,7 @@ efface l'applied.json resté sur le passif. Avant : le passif le gardait, les em
 toujours et la maintenance du passif était refusée (« l'état désiré n'est pas encore recopié », banc 1.9.5)."""
 import pytest
 
-from kstore.agent import block, engine, ha
+from kstore.agent import block, engine, ha, hagen
 from kstore.schema import DesiredState
 
 
@@ -16,6 +16,8 @@ def passif(tmp_path, monkeypatch):
     monkeypatch.setattr(block, 'SECRETS', str(tmp_path / 'secrets'))
     monkeypatch.setattr(ha, 'PASSDB', str(tmp_path / 'passdb.tdb'))
     monkeypatch.setattr(ha, 'state_hash', lambda: 'h')
+    monkeypatch.setattr(hagen, 'FICHIER', str(tmp_path / 'gen.json'))
+    monkeypatch.setattr(hagen, 'AVANT', str(tmp_path / 'avant.json'))
     monkeypatch.setattr(ha, 'multi', lambda: False)
     (tmp_path / 'agent').mkdir()
     return tmp_path

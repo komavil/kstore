@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from ksocle.admin.acces import verifier_mdp
 from outils_admin import adm, client, code, ligne
 
 from kstore import configfile as cf
@@ -127,7 +128,9 @@ def test_enrolement_par_le_fichier():
     r = c.post('/api/v1/auth/totp', json={'ticket': j['ticket'], 'code': code(j['totp_secret'])})
     assert r.status_code == 200, r.text
     k = ligne('kstore-admin')
-    assert c.get('/api/me').json()['role'] == 'admin' and (k['hash'], k['totp_etat']) == (HASH, 'on')
+    assert c.get('/api/me').json()['role'] == 'admin' and k['totp_etat'] == 'on'
+    # empreinte d'avant (p=1) refaite au coût actuel à la connexion, pour le même mot de passe
+    assert k['hash'].startswith('scrypt$15$8$3$') and verifier_mdp('motdepasse-exemple', k['hash'])
 
 
 def test_routes_fichier_authentifiees():

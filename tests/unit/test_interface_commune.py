@@ -58,7 +58,8 @@ def test_acces_propres_a_kstore_gardes():
                   "K.get('/api/v1/access/vsphere')", "K.put('/api/alerts/seuils'", "K.post('/api/alerts/check')", "K.post('/api/alerts/report')",
                   "'/api/support/bundle'"):
         assert appel in p, appel
-    assert "'/api/v1/me/totp/proof'" in _lire('app.js')         # double authentification : identité reprouvée avant la clé
+    # double authentification : mot de passe exigé par ksocle avant la clé, plus de route ni d'écran propres à kstore
+    assert 'totp/' not in _lire('app.js')
 
 
 def test_anciennes_adresses_renvoyees():

@@ -84,7 +84,7 @@ def test_retablir_ne_formate_jamais_un_volume_non_retrouve(monkeypatch):
     units = [Unit('volume', 'Volume surmd', [Step('fs.mkfs', 'surmd')], lambda: joue.append('mkfs'), None),
              Unit('nfs', 'Exports NFS', [Step('nfs.export', 'x')], lambda: joue.append('nfs'), None)]
     monkeypatch.setattr(engine, '_presents', lambda quand: DesiredState())
-    monkeypatch.setattr(engine, 'build_plan', lambda d, s=None: units)
+    monkeypatch.setattr(engine, 'build_plan', lambda d, s=None, **k: units)
     assert engine.retablir_tout('essai') == ['Exports NFS'] and joue == ['nfs']
 
 
@@ -117,7 +117,7 @@ def test_creation_refusee_sur_un_support_occupe_et_rien_n_est_efface(machine, mo
     for u in us:
         defait = []
         u.undo = lambda: defait.append('efface')
-        monkeypatch.setattr(engine, 'build_plan', lambda d, s=None, u=u: [u])
+        monkeypatch.setattr(engine, 'build_plan', lambda d, s=None, u=u, **k: [u])
         monkeypatch.setattr(engine, 'plan_hash', lambda x: 'h')
         monkeypatch.setattr(engine.ha, 'role', lambda: None)
         monkeypatch.setattr(engine.ha, 'multi', lambda: False)

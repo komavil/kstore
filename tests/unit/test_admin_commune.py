@@ -174,24 +174,22 @@ def test_mon_compte_activer_puis_desactiver_le_totp():
     compte()
     c = connecte()
     # revue de sécurité 1.9.1 (E1-B2) : activer la double authentification exige la ré-authentification du compte
-    assert c.post('/api/v1/me/totp/start').status_code == 401
-    assert c.post('/api/v1/me/totp/enable', json={'code': '000000'}).status_code == 401
-    assert c.post('/api/v1/me/totp/proof', json={'reauth': 'faux'}).status_code == 401
-    assert c.post('/api/v1/me/totp/start').status_code == 401
+    assert c.post('/api/v1/me/totp/start').status_code in (400, 401)
+    assert c.post('/api/v1/me/totp/enable', json={'code': '000000'}).status_code in (400, 401)
+    assert c.post('/api/v1/me/totp/start', json={'password': 'faux'}).status_code == 401
     oublier_codes()
-    assert c.post('/api/v1/me/totp/proof', json={'reauth': MDP}).status_code == 200
-    s = c.post('/api/v1/me/totp/start').json()
+    s = c.post('/api/v1/me/totp/start', json={'password': MDP}).json()
     assert s['qr_svg'].startswith('<svg') and 'kstore-admin' in s['otpauth']
-    # la preuve ne vaut que pour la session qui l'a donnée
+    # le mot de passe est redemandé à chaque étape, même dans une autre session
     assert connecte().post('/api/v1/me/totp/enable', json={'code': code(s['totp_secret'])}).status_code == 401
-    assert c.post('/api/v1/me/totp/enable', json={'code': '000000'}).json()['key'] == 'auth.totp_faux'
-    r = c.post('/api/v1/me/totp/enable', json={'code': code(s['totp_secret'])}).json()
+    assert c.post('/api/v1/me/totp/enable', json={'code': '000000', 'password': MDP}).json()['key'] == 'auth.totp_faux'
+    r = c.post('/api/v1/me/totp/enable', json={'code': code(s['totp_secret']), 'password': MDP}).json()
     assert r['key'] == 'totp.active' and etat() == ('on', s['totp_secret'])
     assert c.get('/api/me').json()['totp'] is True
     # désactivation : code valide exigé
-    assert c.post('/api/v1/me/totp/disable', json={'code': ''}).json()['key'] == 'auth.totp_faux'
+    assert c.post('/api/v1/me/totp/disable', json={'code': '', 'password': MDP}).json()['key'] == 'auth.totp_faux'
     oublier_codes()
-    r = c.post('/api/v1/me/totp/disable', json={'code': code(s['totp_secret'])})
+    r = c.post('/api/v1/me/totp/disable', json={'code': code(s['totp_secret']), 'password': MDP})
     assert r.status_code == 200 and etat() == ('off', None)
     assert len(audit('account.totp_enable')) == 1 and len(audit('account.totp_disable')) == 1
 
@@ -203,7 +201,7 @@ def test_mon_compte_refuse_hors_compte_local(monkeypatch):
     assert r.status_code == 400 and r.json()['key'] == 'compte.local_seul'
     h = {'Authorization': f'Bearer {jeton()}'}
     assert client().post('/api/v1/me/password', json={'current': 'a', 'password': MDP}, headers=h).status_code == 403
-    assert client().post('/api/v1/me/totp/proof', json={'reauth': MDP}, headers=h).status_code == 403
+    assert client().post('/api/v1/me/totp/start', json={'password': MDP}, headers=h).status_code == 403
 
 
 # ============================================================================================== Active Directory
@@ -416,3 +414,19 @@ def test_banniere_compte_qui_n_a_pas_fini_l_assistant():
         assert administration.en_attente(adm().stock) == 'adm-stockage'
     compte(nom='adm-stockage', etat='off')
     assert administration.en_attente(adm().stock) is None
+
+
+def test_fichiers_de_plus_de_1_mio(moteur):
+    """ksocle refuse un corps de plus de 1 Mio, sauf sur les routes déclarées."""
+    import os
+    compte()
+    c = connecte()
+    gros = b'KBAK1' + os.urandom(3 << 20)
+    for route, champ in (('/api/v1/appbackup/upload', 'file'), ('/api/v1/setup/appbackup/upload', 'file'), ('/api/updates/kstore/upload', 'file'),
+                         ('/api/socle/maj/envoi', 'files')):
+        r = c.post(route, files={champ: ('x.bin', gros)}, data={'session': 'x'})
+        assert r.status_code in (400, 401, 403, 404, 409), (route, r.status_code, r.text[:200])
+    for route in ('/api/config/import', '/api/config/file/preview', '/api/config/file/apply'):
+        r = c.post(route, json={'text': '# commentaire\n' * 100_000})
+        assert r.status_code in (400, 401, 422), (route, r.status_code, r.text[:200])
+    assert c.post('/api/login/local', json={'username': 'x' * (2 << 20)}).status_code == 413

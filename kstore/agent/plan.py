@@ -13,7 +13,7 @@ ORDRE = {'identity': 10, 'raid': 20, 'zpool': 21, 'vg': 30, 'volume': 40, 'quota
          'nfs': 60, 'smb': 61, 'iscsi': 62, 'nvme': 63, 's3': 64, 'repl': 66, 'service': 70, 'syslog': 72,
          'alertes': 74,
          'grow': 80, 'delete-share': 85, 'delete-volume': 90, 'delete-vg': 91, 'delete-pool': 92,
-         'oubli': 93, 'delete-identity': 95}
+         'oubli': 93, 'distant': 94, 'delete-identity': 95}
 
 
 @dataclass

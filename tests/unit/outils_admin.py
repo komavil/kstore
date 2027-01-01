@@ -44,7 +44,7 @@ def code(sec: str, pas: int = 0) -> str:
 def oublier_codes():
     """Codes déjà servis et échecs oubliés (le temps n'avance pas dans un test)."""
     a = adm().acces
-    a._echecs.clear()
+    a._frein._essais.clear()
     a._codes_utilises.clear()
 
 

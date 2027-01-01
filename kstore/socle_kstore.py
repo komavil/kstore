@@ -58,6 +58,11 @@ def _ecrire(p: str, t: str, mode=0o644):
 
 
 # ============================================================================================== au démarrage
+def stockage_au_demarrage(signee: dict, actuel: dict | None, cluster: bool) -> dict:
+    """Nœud de cluster : l'état commun, recopié entre les nœuds, fait foi ; une version signée en retard n'en retire jamais un volume."""
+    return actuel if cluster and actuel is not None else garder_retires(signee, actuel)
+
+
 def appliquer_demarrage() -> dict:
     """kstore-ctl socle-appliquer (unité kstore-socle-appliquer, avant systemd-networkd et le moteur)."""
     r = _appliquer_demarrage()
@@ -92,6 +97,7 @@ def _appliquer_demarrage() -> dict:
                      f'configuration : l\'enregistrement échouait depuis le {quand} ({ech.get("erreur") or "erreur inconnue"}) ; '
                      f'version {c["n"] or "aucune"} réappliquée, les changements faits depuis ne sont pas dedans')
         if c['n'] is None:
+            nommer_par_defaut()
             r['detail'] = ('aucune configuration enregistrée (premier démarrage : fichier de configuration d\'installation, propriétés OVF '
                            'ou assistant)' if c['etat'] == 'aucune' else
                            'disque de données absent ou refusé : configuration signée invérifiable, aucune version appliquée' if c['indisponible'] else
@@ -106,6 +112,24 @@ def _appliquer_demarrage() -> dict:
         s.alerte('socle-config-invalide', 'danger', r['detail'])
     _ecrire(RAPPORT, json.dumps(r, ensure_ascii=False, indent=1))
     return r
+
+
+def nommer(h: str) -> None:
+    """Nom de la machine : /etc (en RAM) et noyau."""
+    _ecrire(f'{ETC}/hostname', h + '\n')
+    hosts = open(f'{ETC}/hosts').read() if os.path.exists(f'{ETC}/hosts') else ''
+    hosts = re.sub(r'^127\.0\.1\.1\s.*$', f'127.0.1.1\t{h}', hosts, flags=re.M)
+    if '127.0.1.1' not in hosts:
+        hosts += f'127.0.1.1\t{h}\n'
+    _ecrire(f'{ETC}/hosts', hosts)
+    _ecrire(f'{ETC}/mailname', h + '\n')
+    subprocess.run(['hostname', h], check=False)
+
+
+def nommer_par_defaut() -> None:
+    """Machine neuve ou réinitialisée : « kstore » au lieu de « localhost », jusqu'au nom du premier démarrage ou de l'assistant."""
+    if not (os.path.exists(f'{ETC}/hostname') and open(f'{ETC}/hostname').read().strip()):
+        nommer('kstore')
 
 
 def ecrire_systeme(cfg) -> list[dict]:
@@ -123,14 +147,7 @@ def ecrire_systeme(cfg) -> list[dict]:
             out = []
             h = cfg.system.hostname
             if h:
-                _ecrire(f'{ETC}/hostname', h + '\n')
-                hosts = open(f'{ETC}/hosts').read() if os.path.exists(f'{ETC}/hosts') else ''
-                hosts = re.sub(r'^127\.0\.1\.1\s.*$', f'127.0.1.1\t{h}', hosts, flags=re.M)
-                if '127.0.1.1' not in hosts:
-                    hosts += f'127.0.1.1\t{h}\n'
-                _ecrire(f'{ETC}/hosts', hosts)
-                _ecrire(f'{ETC}/mailname', h + '\n')
-                subprocess.run(['hostname', h], check=False)
+                nommer(h)
                 out.append(f'nom {h}')
             tz = cfg.system.timezone
             if tz and re.fullmatch(r'[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}', tz) and os.path.exists(f'/usr/share/zoneinfo/{tz}'):
@@ -166,14 +183,14 @@ def ecrire_systeme(cfg) -> list[dict]:
     # état de stockage désiré : rétabli par le moteur à son démarrage (engine.startup → retablir_tout)
     if cfg.storage is not None:
         try:
-            from .agent import engine
+            from .agent import engine, ha
             try:
                 actuel = json.loads(open(engine.APPLIED).read()) if os.path.exists(engine.APPLIED) else None
             except (OSError, ValueError):
                 actuel = None
             if actuel is not None and DesiredState.model_validate(actuel) == DesiredState():
                 actuel = None                  # machine sans stockage déclaré : version reprise entière
-            d = DesiredState.model_validate(garder_retires(cfg.storage.model_dump(), actuel))
+            d = DesiredState.model_validate(stockage_au_demarrage(cfg.storage.model_dump(), actuel, ha.enabled()))
             _ecrire(engine.APPLIED, d.model_dump_json(indent=1), 0o600)
             fait('storage', True, f'{len(d.volumes)} volume(s), {len(d.nfs_exports)} export(s) NFS, '
                                   f'{len(d.smb_shares)} partage(s) SMB, {len(d.users)} utilisateur(s)')

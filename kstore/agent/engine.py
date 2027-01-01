@@ -16,8 +16,8 @@ import time
 import traceback
 
 from ..schema import DesiredState
-from . import alertes, block, ha, identity, maintenance, network, repl, s3, shares, storage, system
-from .plan import PlanError, Unit, plan_hash, sort_units
+from . import alertes, block, ha, hagen, identity, maintenance, network, repl, s3, shares, storage, system
+from .plan import PlanError, Step, Unit, plan_hash, sort_units
 from .sysrun import log, read, run, write_atomic
 
 APPLIED = '/var/lib/kstore-agent/applied.json'
@@ -106,17 +106,43 @@ def observe_all() -> dict:
 class Plan(list):
     """Unités à jouer, et stockage déjà créé mais introuvable, laissé de côté."""
     absents: list[str] = []
+    inconnus: list[str] = []        # présent sur les disques, absent de la configuration : laissé tel quel (sans_retrait)
 
 
-def build_plan(desired: DesiredState, secrets: dict | None = None) -> list[Unit]:
+def _laisser(obs: dict, desired: DesiredState) -> tuple[dict, list[str]]:
+    """Relevé sans le stockage que la configuration ne connaît pas : il n'est ni proposé à la suppression, ni touché."""
+    st, noms = dict(obs), []
+    for o, c, t in (('volumes', 'volumes', 'volume'), ('vgs', 'volume_groups', 'groupe'), ('zpools', 'zpools', 'pool'), ('raids', 'raids', 'RAID')):
+        voulus = {x.name for x in getattr(desired, c)}
+        plus = [n for n, v in (obs.get(o) or {}).items() if n not in voulus and (o != 'vgs' or storage.TAG in v['tags'])]
+        st[o] = {n: v for n, v in (obs.get(o) or {}).items() if n not in plus}
+        noms += [f'{t} {n}' for n in plus]
+    return st, sorted(noms)
+
+
+def _retraits_distants(desired: DesiredState, held: set[str] | None) -> list[Unit]:
+    """Actif / actif et 3 nœuds : stockage servi par un autre nœud et retiré de la configuration. Rien à faire ici, mais l'autre nœud
+    l'effacera : même confirmation que pour un volume d'ici."""
+    avant = applied()
+    la = hagen.objets(avant).keys() - hagen.objets(ha.part_locale(avant, held)).keys() - hagen.objets(desired).keys()
+    return [Unit('distant', f'Suppression sur un autre nœud : {n}', [Step('remote.remove', k.split(':', 1)[1], 'présent', '—')], lambda: None, None,
+                 impact='données détruites', confirm=[k.split(':', 1)[1]]) for k, n in ((k, hagen.nommer([k])[0]) for k in sorted(la))]
+
+
+def build_plan(desired: DesiredState, secrets: dict | None = None, sans_retrait: bool = False) -> list[Unit]:
+    """sans_retrait : reprise par la haute disponibilité, dont la configuration peut dater ; ce qu'elle ne connaît pas est laissé tel quel."""
     secrets = secrets or {}
     # haute disponibilité actif / actif : seulement la part servie ici (ressources DRBD détenues) ; actif / passif et
     # sans HA : tout l'état
     held = ha.detenues() if ha.multi() else None
     obs = ha.masquer_non_detenues(storage.observe(), held, desired)
+    distants = _retraits_distants(desired, held) if held is not None else []
     desired = maintenance.ajuster_desire(ha.part_locale(desired, held))
+    inconnus: list[str] = []
+    if sans_retrait:
+        obs, inconnus = _laisser(obs, desired)
     dks = storage.disks()
-    units: list[Unit] = []
+    units: list[Unit] = distants
     desired, manque, oublis = storage.ecarter(desired, ha.part_locale(applied(), held), a_creer(obs), obs, maintenance.busy_devices())
     obs = dict(obs, volumes={n: v for n, v in obs['volumes'].items() if not v.get('introuvable')})
     units += oublis
@@ -140,7 +166,7 @@ def build_plan(desired: DesiredState, secrets: dict | None = None) -> list[Unit]
     units += system.plan_services(desired)
     units += system.plan_syslog(desired)
     p = Plan(sort_units(units))
-    p.absents = manque
+    p.absents, p.inconnus = manque, inconnus
     return p
 
 
@@ -165,8 +191,9 @@ def plan(desired: DesiredState, secrets: dict | None = None) -> dict:
 
 
 def apply(desired: DesiredState, expected_hash: str, confirm: list[str], secrets: dict | None = None,
-          actor: str = '?', interne: bool = False) -> dict:
-    """interne : application décidée par la haute disponibilité (promotion, part locale d'un nœud actif / actif)."""
+          actor: str = '?', interne: bool = False, sans_retrait: bool = False) -> dict:
+    """interne : application décidée par la haute disponibilité (promotion, part locale d'un nœud actif / actif). sans_retrait : voir
+    build_plan."""
     if ha.role() == 'passive' and not interne:
         if ha.mode() == 'aa':
             raise PlanError(f'actif / actif : la configuration se modifie sur {ha.conf()["peer"]}, qui détient la '
@@ -181,7 +208,7 @@ def apply(desired: DesiredState, expected_hash: str, confirm: list[str], secrets
     if ha.enabled() and not interne:
         ha.verifier_ajout_local(desired, applied())
     with LOCK:
-        units = build_plan(desired, secrets)
+        units = build_plan(desired, secrets, sans_retrait=sans_retrait)
         absents = getattr(units, 'absents', [])
         h = plan_hash(units)
         if h != expected_hash:
@@ -203,8 +230,8 @@ def apply(desired: DesiredState, expected_hash: str, confirm: list[str], secrets
                     u.verify()
                 journal.append({'unit': u.title, 'result': 'ok'})
                 log(f'✔ {u.title}')
-            reste = [x for x in build_plan(desired, {}) if x.domain in {u.domain for u in units}
-                     and x.domain not in ('identity', 'oubli')]
+            reste = [x for x in build_plan(desired, {}, sans_retrait=sans_retrait) if x.domain in {u.domain for u in units}
+                     and x.domain not in ('identity', 'oubli', 'distant')]
             if reste:
                 raise RuntimeError('contrôle final : écarts restants après application : ' +
                                    ', '.join(x.title for x in reste))
@@ -230,7 +257,12 @@ def apply(desired: DesiredState, expected_hash: str, confirm: list[str], secrets
             return {'result': 'rolled_back', 'error': str(e), 'trace': tb, 'done': journal,
                     'undone': defaites, 'undo_failed': echecs, 'duration': round(time.time() - t0, 1)}
         os.makedirs(os.path.dirname(APPLIED), exist_ok=True)
-        write_atomic(APPLIED, maintenance.ajuster_desire(desired).model_dump_json(indent=1), 0o600)
+        texte = maintenance.ajuster_desire(desired).model_dump_json(indent=1)
+        if ha.role() == 'active' and not interne:
+            hagen.noter_application(applied(), texte, lambda: write_atomic(APPLIED, texte, 0o600))
+            hagen.noter_inconnus([])
+        else:
+            write_atomic(APPLIED, texte, 0o600)
         # ce qui vient d'être créé, ou demandé alors que son support manque, l'est une fois pour toutes
         origine = _a_creer_lire().get('origine')
         _a_creer_ecrire(a_creer() & {f'{c}:{x.name}' for c, t in storage.GENRES for x in getattr(desired, c) if f'{t} {x.name}' in absents}

@@ -20,7 +20,6 @@ def base_vide(tmp_path, monkeypatch):
     monkeypatch.setattr(db, 'DB', str(tmp_path / 'kstore.db'))
     monkeypatch.setattr(db, 'SECRETS', str(tmp_path / 'secrets'))
     monkeypatch.setattr(main, '_app', None)
-    main._preuves.clear()
     for k in ('KSTORE_SCEAU_SOCK', 'KSTORE_CLE_SESSION'):      # posés par administration.appli() sur une appliance
         monkeypatch.setenv(k, '')
         monkeypatch.delenv(k)

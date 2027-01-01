@@ -52,6 +52,7 @@ from .auth import User, need
 router = APIRouter()
 
 FICHIER_RE = re.compile(r'^incoming/([A-Za-z0-9._-]{1,120}\.kbak)$')
+TOUTES = '0.0.0.0'                 # essais comptés sans distinguer l'adresse
 AGE_MAX = 30                       # jours : au-delà, confirmation explicite de plus
 _APERCU = threading.Lock()         # un seul aperçu à la fois (déchiffrement scrypt + lecture par le moteur)
 _APPLICATION = threading.Lock()    # une seule application à la fois (route)
@@ -75,11 +76,9 @@ def _interactif(u: User):
         raise auth.Refus(403, 'auth.jeton_refuse')
 
 
-def _echec(cle: str):
-    """Phrase de passe fausse : compté par compte, comme les connexions (5 en 5 min)."""
-    a = administration.courant.acces
-    with a._verrou:
-        a._echecs.setdefault(cle, []).append(time.time())
+def _essai(u: User):
+    """Phrase de passe : essai compté par compte, toutes adresses (5 échecs en 5 min) ; même compteur pour l'aperçu et l'application."""
+    return administration.courant.acces.essai(TOUTES, f'acces-apercu:{u.sub}', session=True)
 
 
 def session_id(u: User) -> str:
@@ -172,23 +171,19 @@ def apercu(request: Request, body: dict = Body(...), u: User = Depends(need('adm
     sur ce nœud ; rien n'est écrit. Échecs limités : 5 en 5 min par compte (429)."""
     _interactif(u)
     f = _fichier(body)
-    cle = f'acces-apercu:{u.sub}'
-    a = administration.courant.acces
-    a.freiner(cle)
-    if not _APERCU.acquire(blocking=False):
-        raise HTTPException(409, 'un aperçu de reprise des accès est déjà en cours : réessayer dans un instant')
-    try:
+    with _essai(u) as essai:
+        if not _APERCU.acquire(blocking=False):
+            raise HTTPException(409, 'un aperçu de reprise des accès est déjà en cours : réessayer dans un instant')
         try:
             r = _lire(f, str(body.get('passphrase') or ''), _actor(u), False)
         except HTTPException as e:
-            _echec(cle)
+            essai.rate = True
             db.audit(_actor(u), _ip(request), 'acces.reprise.apercu', f, {'raison': str(e.detail)[:300]},
                      result='refused')
             raise
-    finally:
-        _APERCU.release()
-    with a._verrou:
-        a._echecs.pop(cle, None)
+        finally:
+            _APERCU.release()
+    auth.oublier_echecs(administration.courant.acces, TOUTES, f'acces-apercu:{u.sub}')
     if f not in appbackup.ENVOYES:              # fichier déposé avant un redémarrage de l'API
         appbackup.noter_envoi(f, u)
     e = _effets(r)
@@ -282,14 +277,13 @@ def appliquer(request: Request, body: dict = Body(...), u: User = Depends(need('
         # réécrit les comptes administrateurs et la connexion Keycloak : mot de passe d'un administrateur, transmis à root
         preuve = auth.preuve_admin(u, body)
         a = _actor(u)
-        cle = f'acces-apercu:{u.sub}'           # même compteur d'échecs de phrase que l'aperçu (contre-revue 1.9.3)
-        administration.courant.acces.freiner(cle)
         try:
-            try:
-                r = _lire(f, str(body.get('passphrase') or ''), a, True, str(body.get('sha256') or ''))
-            except HTTPException:
-                _echec(cle)
-                raise
+            with _essai(u) as essai:
+                try:
+                    r = _lire(f, str(body.get('passphrase') or ''), a, True, str(body.get('sha256') or ''))
+                except HTTPException:
+                    essai.rate = True
+                    raise
             if r.get('age_jours') is None or r['age_jours'] > AGE_MAX:
                 if body.get('ancien_confirme') is not True:
                     raise HTTPException(400, f'sauvegarde de plus de {AGE_MAX} jours : confirmer explicitement la '

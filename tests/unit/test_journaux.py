@@ -186,7 +186,7 @@ def test_syslog_remis_au_demarrage_de_chaque_noeud(monkeypatch, tmp_path, role):
     from kstore.agent import agregat, alertes, engine, ha, maintenance, network, storage
     s = _Systemd(monkeypatch, tmp_path)
     monkeypatch.setattr(engine, 'applied', lambda: DesiredState(syslog=Syslog(host='10.0.0.5')))
-    monkeypatch.setattr(engine, 'build_plan', lambda d, o: system.plan_syslog(d))
+    monkeypatch.setattr(engine, 'build_plan', lambda d, o, **k: system.plan_syslog(d))
     monkeypatch.setattr(engine, '_heal_block', lambda: None)
     monkeypatch.setattr(engine, '_presents', lambda quand: engine.applied())
     monkeypatch.setattr(ha, 'role', lambda: role)

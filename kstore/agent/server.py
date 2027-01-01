@@ -406,6 +406,8 @@ OPS = {
     'selfupdate.status': (False, lambda a: system.selfupdate_status()),
     'ha.status': (False, lambda a: ha.status()),
     'ha.export': (False, lambda a: ha.export_state()),
+    'ha.etat_lire': (False, lambda a: ha._paquet_etat()),
+    'ha.etat_objets': (False, lambda a: ha.etat_objets(_str(a, 'connait', 16, False) or '')),
     'ha.jeton': (False, lambda a: ha.jeton_actuel()),
     'ha.drbd': (False, lambda a: ha.drbd_info()),
     'ha.drbd_verif': (False, lambda a: ha.drbd_verif_info()),
@@ -481,7 +483,7 @@ OPS = {
     'ha.reprise_controle': (True, lambda a: ha.reprise_controle(a.get('params') or {}, a['_actor'])),
     'ha.setup': (True, lambda a: ha.setup(a.get('params') or {}, [str(x) for x in a.get('confirm') or []], a['_actor'])),
     'ha.promote': (True, lambda a: ha.promote(bool(a.get('auto')), bool(a.get('force')), a['_actor'], _res(a),
-                                              a.get('tickle') if isinstance(a.get('tickle'), list) else None)),
+                                              a.get('tickle') if isinstance(a.get('tickle'), list) else None, bool(a.get('inconnu')))),
     'ha.demote': (True, lambda a: ha.demote(bool(a.get('maintenance')), a['_actor'], _res(a), bool(a.get('connecte')))),
     'ha.actif_actif': (True, lambda a: ha.actif_actif(a.get('params') or {}, [str(x) for x in a.get('confirm') or []],
                                                       a['_actor'])),
@@ -489,6 +491,8 @@ OPS = {
     'ha.temoin_retirer': (True, lambda a: ha.temoin_retirer(_str(a, 'cluster', 31), a['_actor'])),
     'ha.maintenance': (True, lambda a: ha.set_maintenance(bool(a.get('on')), a['_actor'])),
     'ha.store': (True, lambda a: ha.store_state(a.get('bundle') or {})),
+    'ha.etat_accepter': (True, lambda a: ha.etat_accepter([str(x)[:80] for x in a.get('cles') or []], a['_actor'])),
+    'ha.etat_reprendre': (True, lambda a: ha.etat_reprendre(a.get('bundle') or {}, a['_actor'])),
     'ha.resolve': (True, lambda a: ha.resolve_split(a['_actor'], _res(a))),
     'ha.reconnect': (True, lambda a: ha.reconnect(_res(a), bool(a.get('discard')), a['_actor'])),
     'ha.seen_active': (True, lambda a: ha.seen_active()),
@@ -536,7 +540,10 @@ OPS = {
     'ha.revenu': (True, lambda a: ha.revenu(_res(a))),
     'ha.departager': (True, lambda a: ha.departager(_res(a), a.get('copies') if isinstance(a.get('copies'), dict) else {}, int(a.get('t') or 0),
                                                     a['_actor'], bool(a.get('servir')))),
-    'ha.garder_copie': (True, lambda a: ha.garder_copie(_res(a), bool(a.get('garder')), a['_actor'])),
+    'ha.garder_copie': (True, lambda a: ha.garder_copie(_res(a), bool(a.get('garder')), a['_actor'], bool(a.get('entier')))),
+    'ha.recul': (True, lambda a: ha.recul_note([str(x) for x in a.get('relies') or []], a['_actor'])),
+    'ha.recul_fini': (True, lambda a: ha.recul_fini(_res(a), bool(a.get('entier')))),
+    'ha.refaire': (True, lambda a: ha.refaire(_res(a), a['_actor'])),
     'ha.perimer': (True, lambda a: ha.perimer(_res(a), a['_actor'])),
     'ha.announce': (False, lambda a: ha.announce()),
     'ha.attach': (True, lambda a: ha.attacher(a['_actor'])),
@@ -680,7 +687,7 @@ FOND = frozenset({'updates.refresh', 'updates.upgrade', 'updates.hold', 'snapsho
 FOND_STOCKAGE = frozenset({'snapshot.run', 'repl.snap', 'repl.snap_del', 'recycle.purge', 'job.run'})
 # opérations de transition HA : signalées dès leur arrivée (avant d'attendre MUT), pour que les tâches de fond qui
 # touchent le stockage cèdent la place
-TRANSITION_HA = frozenset({'ha.promote', 'ha.demote', 'ha.attach', 'ha.resolve', 'ha.reconnect', 'ha.isoler', 'ha.departager', 'ha.garder_copie'})
+TRANSITION_HA = frozenset({'ha.promote', 'ha.demote', 'ha.attach', 'ha.resolve', 'ha.reconnect', 'ha.isoler', 'ha.departager', 'ha.garder_copie', 'ha.recul', 'ha.refaire'})
 _VERROU_APT = threading.Lock()      # apt-get update / upgrade / apt-mark : un seul à la fois (verrou de dpkg)
 _VERROUS_FOND = {op: (_VERROU_APT if op.startswith('updates.') else threading.Lock()) for op in FOND}
 

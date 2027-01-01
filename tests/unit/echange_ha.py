@@ -2,6 +2,7 @@
 """Un nœud de cluster dans un dossier, avec le code désigné par PYTHONPATH (version publiée ou celle-ci) : test_reprise_1_9_12.py.
     python echange_ha.py <racine> <active|passive> < {"faire": […]} > {…}"""
 import importlib
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +13,8 @@ RACINE, ROLE = sys.argv[1:3]
 sys.path[:0] = [p for p in os.environ['PYTHONPATH'].split(':') if p]
 M = {n: importlib.import_module(f'kstore.agent.{n}') for n in
      ('ha', 'engine', 'block', 'alertes', 'repl', 'identity', 'system', 'shares', 'storage', 'sysrun')}
+if importlib.util.find_spec('kstore.agent.hagen'):        # depuis la configuration numérotée
+    M['hagen'] = importlib.import_module('kstore.agent.hagen')
 for m in M.values():
     for k, v in list(vars(m).items()):
         if isinstance(v, str) and re.match(r'/(etc|var|run|srv)/', v):
