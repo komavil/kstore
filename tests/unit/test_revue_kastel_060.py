@@ -197,8 +197,10 @@ def test_dernier_essai_redemarre_vers_l_image_saine(socle_mod, monkeypatch):
 
 
 # ============================================================================== N1-1 : fichiers envoyés comparés aux empreintes signées
-def test_socle_copie_verifiee_des_fichiers_envoyes(tmp_path, socle_mod, monkeypatch):
+@pytest.mark.parametrize('prefixe', ['', 'arm64_'])                  # noms publiés en amd64 et en arm64
+def test_socle_copie_verifiee_des_fichiers_envoyes(tmp_path, socle_mod, monkeypatch, prefixe):
     s = socle_mod
+    monkeypatch.setattr(s, '_nom_publie', lambda n: prefixe + n)
     run = tmp_path / 'run'
     run.mkdir()
     monkeypatch.setattr(s, 'RUN', str(run))
@@ -208,22 +210,22 @@ def test_socle_copie_verifiee_des_fichiers_envoyes(tmp_path, socle_mod, monkeypa
     fichiers = {f'kstore_1.9.2_{u}.root.raw': b'racine', f'kstore_1.9.2_{u}.verity.raw': b'verity',
                 'kstore_1.9.2.efi': b'uki'}
     for n, b in fichiers.items():
-        (src / n).write_bytes(b)
+        (src / f'{prefixe}{n}').write_bytes(b)
     noms = {n: hashlib.sha256(b).hexdigest() for n, b in fichiers.items()}
-    (src / 'SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n, h in noms.items()))
-    (src / 'SHA256SUMS.gpg').write_bytes(b'sig')
-    d = s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / 'SHA256SUMS'), str(src / 'SHA256SUMS.gpg'))
+    (src / f'{prefixe}SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n, h in noms.items()))
+    (src / f'{prefixe}SHA256SUMS.gpg').write_bytes(b'sig')
+    d = s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / f'{prefixe}SHA256SUMS'), str(src / f'{prefixe}SHA256SUMS.gpg'))
     assert sorted(os.listdir(d)) == sorted([*fichiers, 'SHA256SUMS', 'SHA256SUMS.gpg'])
     # image altérée (SHA256SUMS signé authentique, root.raw forgé) : refusée, rien ne reste dans /run
-    (src / f'kstore_1.9.2_{u}.root.raw').write_bytes(b'forge')
+    (src / f'{prefixe}kstore_1.9.2_{u}.root.raw').write_bytes(b'forge')
     with pytest.raises(s.SocleErreur, match='empreinte'):
-        s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / 'SHA256SUMS'), str(src / 'SHA256SUMS.gpg'))
+        s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / f'{prefixe}SHA256SUMS'), str(src / f'{prefixe}SHA256SUMS.gpg'))
     # lien vers un fichier conforme hors du dossier : refusé
-    (src / f'kstore_1.9.2_{u}.root.raw').unlink()
+    (src / f'{prefixe}kstore_1.9.2_{u}.root.raw').unlink()
     (tmp_path / 'ailleurs').write_bytes(b'racine')
-    os.symlink(tmp_path / 'ailleurs', src / f'kstore_1.9.2_{u}.root.raw')
+    os.symlink(tmp_path / 'ailleurs', src / f'{prefixe}kstore_1.9.2_{u}.root.raw')
     with pytest.raises(s.SocleErreur):
-        s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / 'SHA256SUMS'), str(src / 'SHA256SUMS.gpg'))
+        s._copie_verifiee(str(src), 'kstore', '1.9.2', noms, str(src / f'{prefixe}SHA256SUMS'), str(src / f'{prefixe}SHA256SUMS.gpg'))
     assert [x for x in os.listdir(run) if x.startswith('maj-')] == [d.rsplit('/', 1)[-1]]
 
 
