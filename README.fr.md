@@ -4,7 +4,7 @@
 
 [English version](README.md)
 
-![Tableau de bord](docs/screenshots/dashboard-fr-light.png)
+![Tableau de bord](docs/screenshots/dashboard-fr-dark.png)
 
 ## Télécharger
 
