@@ -1,5 +1,7 @@
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo/kstore-logo-sombre.svg"><img src="docs/logo/kstore-logo-clair.svg" alt="kstore" height="64"></picture></h1>
 
+**by [Komavil](https://komavil.eu)** · [GitHub](https://github.com/komavil) · [YouTube](https://www.youtube.com/@komavil)
+
 **Un système de stockage administré depuis le navigateur** : disques, partages, snapshots et haute disponibilité. Version alpha.
 
 [English version](README.md)
